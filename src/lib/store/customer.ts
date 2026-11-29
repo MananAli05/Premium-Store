@@ -627,6 +627,10 @@ export async function submitPaymentProof(customerId: string, screenshot: string,
     state.conversations[customerId].stage = "menu";
   });
 
+  if (refusal?.includes("Payment proof already sent")) {
+    refreshData();
+    return null;
+  }
   if (refusal) {
     recordUploadProblem(`Order ${order.id} not saved: ${refusal}`);
     return PROOF_REFUSALS[refusal] ?? "Your proof could not be saved. Please check your internet and try again.";
