@@ -3,7 +3,7 @@ import { formatDuration, getEffectiveStatus } from "../availability";
 import { serverNow } from "../clock";
 import { getSupabase } from "../supabase/client";
 import { uploadScreenshot } from "../supabase/screenshots";
-import { hasAnyChat, refreshData, saveNow, stepsStuck } from "../supabase/sync";
+import { refreshData, saveNow, stepsStuck } from "../supabase/sync";
 import { recordUploadProblem } from "../supabase/uploadProblems";
 import type { AppState, Conversation, Customer, Message, Order, Stage, TicketKind } from "../types";
 import { DEVICE_BLOCKED_MESSAGE, deviceBlocked } from "../deviceBlock";
@@ -161,8 +161,6 @@ export async function signOut() {
   await getSupabase("customer").auth.signOut();
 }
 
-const UNFINISHED_STEPS: Stage[] = ["choose_plan", "choose_method", "terms", "support"];
-
 function startFromMenu(conversation: Conversation) {
   conversation.stage = "menu";
   conversation.planId = undefined;
@@ -174,57 +172,23 @@ function lastMessageText(state: AppState, customerId: string) {
   return messages.reduce<Message | undefined>((latest, message) => (!latest || message.createdAt > latest.createdAt ? message : latest), undefined)?.text;
 }
 
-const newConversation = (customerId: string, now: number) => ({ customerId, stage: "menu" as Stage, typing: false, unreadByAdmin: 0, lastMessageAt: now });
-
-export function ensureCustomerProfile(user: User) {
+export async function ensureCustomerProfile(user: User) {
   const state = getState();
   const hasProfile = state.customers.some((customer) => customer.id === user.id);
-  const hasConversation = Boolean(state.conversations[user.id]);
-  if (hasProfile && hasConversation) return;
+  if (hasProfile && state.conversations[user.id]) return;
 
-  updateState((draft) => {
+  if (!hasProfile) {
     const now = serverNow();
-    if (!hasProfile) {
-      const whatsapp = typeof user.user_metadata?.whatsapp === "string" ? user.user_metadata.whatsapp : undefined;
+    const whatsapp = typeof user.user_metadata?.whatsapp === "string" ? user.user_metadata.whatsapp : undefined;
+    const addProfile = (draft: AppState) => {
       draft.customers.push({ id: user.id, email: user.email ?? "", createdAt: now, lastSeenAt: now, blocked: false, cancelCount: 0, whatsapp });
-    }
-    if (!hasConversation) {
-      draft.conversations[user.id] = newConversation(user.id, now);
-    }
-  });
+    };
+    if (await saveNow(addProfile)) updateState(addProfile);
+  }
+  refreshData();
 }
 
-const openingChats = new Set<string>();
-const HISTORY_CHECKS = 3;
-
-async function hasChatHistory(customerId: string) {
-  const state = getState();
-  const seen = [state.messages, state.orders, state.tickets].some((rows) => rows.some((row) => row.customerId === customerId));
-  if (seen) return true;
-  for (let attempt = 1; attempt <= HISTORY_CHECKS; attempt++) {
-    const found = await hasAnyChat(customerId);
-    if (found !== null) return found;
-    await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
-  }
-  return true;
-}
-
-export async function openChat(customerId: string) {
-  if (openingChats.has(customerId)) return;
-  openingChats.add(customerId);
-  const hasHistory = await hasChatHistory(customerId);
-  openingChats.delete(customerId);
-
-  if (!hasHistory) {
-    updateState((state) => {
-      const conversation = (state.conversations[customerId] ??= newConversation(customerId, serverNow()));
-      if (UNFINISHED_STEPS.includes(conversation.stage)) startFromMenu(conversation);
-      addMessage(state, customerId, "bot", `Hi there. ${state.settings.welcome}`);
-    });
-    recordActivity(customerId);
-    return;
-  }
-
+export function openChat(customerId: string) {
   const customer = getState().customers.find((item) => item.id === customerId);
   if (customer && wasAwayTooLong(serverNow() - customer.lastSeenAt)) {
     welcomeBack(customerId);
@@ -387,7 +351,7 @@ function startBuying(state: AppState, customerId: string) {
 // A second tap while the bot is still answering the first one is ignored (no double orders or messages),
 // also while that answer is waiting for the connection.
 function botIsReplying(customerId: string) {
-  return openingChats.has(customerId) || isRefreshing() || stepsStuck() || Boolean(getState().conversations[customerId]?.typing) || hasWaitingReplies();
+  return isRefreshing() || stepsStuck() || Boolean(getState().conversations[customerId]?.typing) || hasWaitingReplies();
 }
 
 export function chooseMenuOption(customerId: string, option: MenuOption) {
