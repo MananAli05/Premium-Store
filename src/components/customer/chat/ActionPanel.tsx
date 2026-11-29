@@ -32,13 +32,13 @@ type ActionPanelProps = {
 };
 
 export default function ActionPanel({ customerId, conversation, onOpenSheet }: ActionPanelProps) {
-  const { refreshing } = useConnection();
+  const { refreshing, online } = useConnection();
   const stuck = useStepsStuck();
 
   return (
     <div className="border-t border-[var(--line)] bg-[var(--surface)] px-4 md:px-8 pt-3 pb-4 md:pt-4 md:pb-5 rise-in max-h-[52%] overflow-y-auto">
       <div className="max-w-[860px] mx-auto">
-        {refreshing ? <UpdatingNotice /> : stuck ? <WaitingForInternet /> : <StageActions customerId={customerId} conversation={conversation} onOpenSheet={onOpenSheet} />}
+        {refreshing ? (online ? <UpdatingNotice /> : <WaitingForInternet />) : stuck ? <WaitingForInternet /> : <StageActions customerId={customerId} conversation={conversation} onOpenSheet={onOpenSheet} />}
       </div>
     </div>
   );

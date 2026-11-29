@@ -1,7 +1,7 @@
 import type { RealtimeChannel, SupabaseClient } from "@supabase/supabase-js";
 import { produce } from "immer";
 import { serverNow, syncClock } from "../clock";
-import { setOnline, setRefreshing, setSlow } from "../store/connection";
+import { isRefreshing, setOnline, setRefreshing, setSlow } from "../store/connection";
 import { keepsChat } from "../store/helpers";
 import { applyRemoteChange, clearState, getState, setChangeHandler } from "../store/state";
 import type { AppState, StoreConfig } from "../types";
@@ -475,6 +475,7 @@ async function catchUpChanges(client: SupabaseClient): Promise<ChangesResult> {
     });
     changesSince = startedAt;
     saveCache();
+    setRefreshing(false);
     return "done";
   }
   return "failed";
@@ -660,6 +661,7 @@ async function applyEverything(client: SupabaseClient, { results, config, messag
     if (config.data) Object.assign(draft, configFromRow(config.data));
     draft.loaded = true;
   });
+  setRefreshing(false);
   if (startedAt !== undefined) {
     changesSince = changesSupported ? startedAt : null;
     lastFullLoadAt = Date.now();
@@ -762,13 +764,15 @@ function looksComplete({ results }: Awaited<ReturnType<typeof fetchEverything>>)
   return customers.length > 0 || getState().customers.length === 0;
 }
 
+const CONFIRM_RETRY_MS = 3000;
+let confirmTimer: ReturnType<typeof setTimeout> | undefined;
+
+// Until the server answers, the screen keeps what it last confirmed and every button waits.
 async function refreshAfterReturn() {
+  clearTimeout(confirmTimer);
   setRefreshing(true);
-  try {
-    await catchUp();
-  } finally {
-    setRefreshing(false);
-  }
+  await catchUp().catch(() => {});
+  if (isRefreshing() && activeRole) confirmTimer = setTimeout(() => void refreshAfterReturn(), CONFIRM_RETRY_MS);
 }
 
 function handleVisibility() {
@@ -786,6 +790,7 @@ export async function startSync(role: AppRole) {
   await stopSync();
 
   activeRole = role;
+  if (role === "customer") setRefreshing(true);
   void syncClock();
   const client = getSupabase(role);
   // Changes left from an earlier visit (connection lost or app closed) are sent before loading.
@@ -811,6 +816,8 @@ export async function startSync(role: AppRole) {
 }
 
 export async function stopSync() {
+  clearTimeout(confirmTimer);
+  setRefreshing(false);
   clearInterval(refreshTimer);
   refreshTimer = undefined;
   clearTimeout(retryTimer);
