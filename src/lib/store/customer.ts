@@ -3,7 +3,7 @@ import { formatDuration, getEffectiveStatus } from "../availability";
 import { serverNow } from "../clock";
 import { getSupabase } from "../supabase/client";
 import { uploadScreenshot } from "../supabase/screenshots";
-import { refreshData, saveNow, stepsStuck } from "../supabase/sync";
+import { hasOpenOrderOnServer, refreshData, saveNow, stepsStuck } from "../supabase/sync";
 import { recordUploadProblem } from "../supabase/uploadProblems";
 import type { AppState, Conversation, Customer, Message, Order, Stage, TicketKind } from "../types";
 import { DEVICE_BLOCKED_MESSAGE, deviceBlocked } from "../deviceBlock";
@@ -350,17 +350,37 @@ function startBuying(state: AppState, customerId: string) {
 
 // A second tap while the bot is still answering the first one is ignored (no double orders or messages),
 // also while that answer is waiting for the connection.
+const checkingOrders = new Set<string>();
+
 function botIsReplying(customerId: string) {
-  return isRefreshing() || stepsStuck() || Boolean(getState().conversations[customerId]?.typing) || hasWaitingReplies();
+  return checkingOrders.has(customerId) || isRefreshing() || stepsStuck() || Boolean(getState().conversations[customerId]?.typing) || hasWaitingReplies();
 }
 
-export function chooseMenuOption(customerId: string, option: MenuOption) {
+function knowsOpenOrder(state: AppState, customerId: string) {
+  return state.orders.some((order) => order.customerId === customerId && (order.status === "pending_review" || order.status === "rejected" || (order.status === "awaiting_payment" && canStillPay(order))));
+}
+
+async function openOrderOnlyOnServer(customerId: string) {
+  if (knowsOpenOrder(getState(), customerId)) return false;
+  checkingOrders.add(customerId);
+  const open = await hasOpenOrderOnServer(customerId);
+  if (open) await refreshData();
+  checkingOrders.delete(customerId);
+  return open && !knowsOpenOrder(getState(), customerId);
+}
+
+export async function chooseMenuOption(customerId: string, option: MenuOption) {
   if (botIsReplying(customerId) || findMenuLock(getState(), customerId, option)) return;
   updateState((state) => {
     addMessage(state, customerId, "customer", menuLabels[option]);
   });
+  const unseenOrder = option === "buy" && (await openOrderOnlyOnServer(customerId));
 
   replyAsBot(customerId, (state) => {
+    if (unseenOrder) {
+      addMessage(state, customerId, "bot", OPEN_ORDER_REPLY);
+      return;
+    }
     if (option === "buy") {
       startBuying(state, customerId);
       return;

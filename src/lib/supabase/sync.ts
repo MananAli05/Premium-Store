@@ -620,6 +620,16 @@ function unsentInserts() {
   return new Set(outbox.flatMap((op) => (op.kind === "insert" ? op.rows.map((row) => `${op.table}:${row[op.key]}`) : [])));
 }
 
+export async function hasOpenOrderOnServer(customerId: string) {
+  const { data, error } = await getActiveClient()
+    .from("orders")
+    .select("id")
+    .eq("customer_id", customerId)
+    .or(`status.in.(pending_review,rejected),and(status.eq.awaiting_payment,expires_at.gt.${serverNow()})`)
+    .limit(1);
+  return !error && Boolean(data?.length);
+}
+
 export function refreshData() {
   return catchUp(false, true);
 }
