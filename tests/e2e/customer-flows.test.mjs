@@ -564,3 +564,22 @@ test("coming back within six hours sends no welcome back", async () => {
   assert.equal(await page.locator("text=Welcome back").count(), 0);
   assert.deepEqual(errors, []);
 });
+
+test("a second tab cannot make an order while one is open", async (t) => {
+  const { page, errors } = await newCustomer();
+  await click(page, "Buy a Subscription");
+  if (!(await page.isVisible("button:has-text('1 Month')"))) return t.skip("the store is not taking orders right now");
+  await click(page, "1 Month");
+  await click(page, "JazzCash");
+  const other = await page.context().newPage();
+  await other.goto(BASE_URL, { timeout: 60000 });
+  await other.click("button:has-text('I agree, create order'), button:has-text('Create order')", { timeout: 30000 });
+  await other.waitForSelector("button:has-text('Upload payment screenshot')", { timeout: 15000 });
+  await page.locator("button:has-text('I agree, create order'), button:has-text('Create order')").last().click({ timeout: 3000 }).catch(() => {});
+  await wait(5000);
+  const refused = await page.isVisible("text=You already have an open order");
+  const showsOrder = await page.isVisible("button:has-text('Upload payment screenshot')");
+  assert.ok(refused || showsOrder);
+  assert.equal(await page.locator("text=/^Order PS-/i").count(), 1);
+  assert.deepEqual(errors, []);
+});

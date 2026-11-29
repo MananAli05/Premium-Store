@@ -582,9 +582,13 @@ export async function hasAnyChat(customerId: string): Promise<boolean | null> {
   const client = getActiveClient();
   const { data: auth } = await client.auth.getSession();
   if (auth.session?.user.id !== customerId) return null;
-  const { data, error } = await client.from("messages").select("id").eq("customer_id", customerId).limit(1);
-  if (error || !data) return null;
-  return data.length > 0;
+  const [me, conversation, message] = await Promise.all([
+    client.from("customers").select("id").eq("id", customerId),
+    client.from("conversations").select("customer_id").eq("customer_id", customerId),
+    client.from("messages").select("id").eq("customer_id", customerId).limit(1),
+  ]);
+  if (me.error || conversation.error || message.error || !me.data?.length) return null;
+  return Boolean(conversation.data?.length || message.data?.length);
 }
 
 export async function loadOlderChat(customerId: string) {
