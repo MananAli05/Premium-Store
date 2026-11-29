@@ -360,13 +360,13 @@ function knowsOpenOrder(state: AppState, customerId: string) {
   return state.orders.some((order) => order.customerId === customerId && (order.status === "pending_review" || order.status === "rejected" || (order.status === "awaiting_payment" && canStillPay(order))));
 }
 
-async function openOrderOnlyOnServer(customerId: string) {
-  if (knowsOpenOrder(getState(), customerId)) return false;
+async function checkWithServer(customerId: string, option: MenuOption) {
+  const askOrders = option === "buy" && !knowsOpenOrder(getState(), customerId);
   checkingOrders.add(customerId);
-  const open = await hasOpenOrderOnServer(customerId);
+  const [, open] = await Promise.all([loadLatestConfig().catch(() => {}), askOrders && hasOpenOrderOnServer(customerId)]);
   if (open) await refreshData();
   checkingOrders.delete(customerId);
-  return open && !knowsOpenOrder(getState(), customerId);
+  return Boolean(open) && !knowsOpenOrder(getState(), customerId);
 }
 
 export async function chooseMenuOption(customerId: string, option: MenuOption) {
@@ -374,15 +374,12 @@ export async function chooseMenuOption(customerId: string, option: MenuOption) {
   updateState((state) => {
     addMessage(state, customerId, "customer", menuLabels[option]);
   });
-  checkingOrders.add(customerId);
-  await loadLatestConfig().catch(() => {});
-  checkingOrders.delete(customerId);
+  const unseenOrder = await checkWithServer(customerId, option);
   const lock = findMenuLock(getState(), customerId, option);
   if (lock) {
     replyAsBot(customerId, (state) => addMessage(state, customerId, "bot", lock.message));
     return;
   }
-  const unseenOrder = option === "buy" && (await openOrderOnlyOnServer(customerId));
 
   replyAsBot(customerId, (state) => {
     if (unseenOrder) {

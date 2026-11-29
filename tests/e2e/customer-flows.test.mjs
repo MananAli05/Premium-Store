@@ -49,9 +49,13 @@ async function tapClosed(page, label) {
   await wait(800);
 }
 
+async function plansShown(page) {
+  return page.waitForSelector("button:has-text('1 Month')", { timeout: 8000 }).then(() => true, () => false);
+}
+
 async function createOrder(page) {
   await click(page, "Buy a Subscription");
-  if (!(await page.isVisible("button:has-text('1 Month')"))) return false; // Store is closed for new orders.
+  if (!(await plansShown(page))) return false; // Store is closed for new orders.
   await click(page, "1 Month");
   await click(page, "JazzCash");
   await page.click("button:has-text('I agree, create order'), button:has-text('Create order')");
@@ -222,7 +226,7 @@ test("a proof the server refuses stays in the sheet with a clear reason", async 
 test("an order is made even when the customer leaves for the payment app straight away", async (t) => {
   const { page, errors } = await newCustomer();
   await click(page, "Buy a Subscription");
-  if (!(await page.isVisible("button:has-text('1 Month')"))) return t.skip("the store is not taking orders right now");
+  if (!(await plansShown(page))) return t.skip("the store is not taking orders right now");
   await click(page, "1 Month");
   await click(page, "JazzCash");
   await page.click("button:has-text('I agree, create order'), button:has-text('Create order')");
@@ -276,7 +280,7 @@ test("a support screenshot that cannot be sent is not dropped silently", async (
 test("tapping create order twice makes only one order", async (t) => {
   const { page, errors } = await newCustomer();
   await click(page, "Buy a Subscription");
-  if (!(await page.isVisible("button:has-text('1 Month')"))) return t.skip("the store is not taking orders right now");
+  if (!(await plansShown(page))) return t.skip("the store is not taking orders right now");
   await click(page, "1 Month");
   await click(page, "JazzCash");
   await page.dblclick("button:has-text('I agree, create order')");
@@ -495,7 +499,7 @@ test("a customer with an order who opens a fresh browser is not welcomed again",
 test("an order the server refuses shows no order and no payment details", async (t) => {
   const { page, errors } = await newCustomer();
   await click(page, "Buy a Subscription");
-  if (!(await page.isVisible("button:has-text('1 Month')"))) return t.skip("the store is not taking orders right now");
+  if (!(await plansShown(page))) return t.skip("the store is not taking orders right now");
   await click(page, "1 Month");
   await click(page, "JazzCash");
   await page.route("**/rest/v1/rpc/save_changes", (route) =>
@@ -514,7 +518,7 @@ test("an order the server refuses shows no order and no payment details", async 
 test("an order that cannot reach the server asks to tap again", async (t) => {
   const { page, errors } = await newCustomer();
   await click(page, "Buy a Subscription");
-  if (!(await page.isVisible("button:has-text('1 Month')"))) return t.skip("the store is not taking orders right now");
+  if (!(await plansShown(page))) return t.skip("the store is not taking orders right now");
   await click(page, "1 Month");
   await click(page, "JazzCash");
   await page.route("**/rest/v1/rpc/save_changes", (route) => (route.request().postData()?.includes('"table":"orders"') ? route.abort() : route.continue()));
@@ -527,7 +531,7 @@ test("an order that cannot reach the server asks to tap again", async (t) => {
 test("tapping create order three times makes one order", async (t) => {
   const { page, errors } = await newCustomer();
   await click(page, "Buy a Subscription");
-  if (!(await page.isVisible("button:has-text('1 Month')"))) return t.skip("the store is not taking orders right now");
+  if (!(await plansShown(page))) return t.skip("the store is not taking orders right now");
   await click(page, "1 Month");
   await click(page, "JazzCash");
   const button = page.locator("button:has-text('I agree, create order'), button:has-text('Create order')").last();
@@ -541,7 +545,7 @@ test("tapping create order three times makes one order", async (t) => {
 test("main menu in the middle closes the old choices", async (t) => {
   const { page, errors } = await newCustomer();
   await click(page, "Buy a Subscription");
-  if (!(await page.isVisible("button:has-text('1 Month')"))) return t.skip("the store is not taking orders right now");
+  if (!(await plansShown(page))) return t.skip("the store is not taking orders right now");
   await click(page, "1 Month");
   await click(page, "Main menu");
   assert.equal(await page.locator("button:has-text('JazzCash')").count(), 0, "payment methods are gone");
@@ -568,7 +572,7 @@ test("coming back within six hours sends no welcome back", async () => {
 test("a second tab cannot make an order while one is open", async (t) => {
   const { page, errors } = await newCustomer();
   await click(page, "Buy a Subscription");
-  if (!(await page.isVisible("button:has-text('1 Month')"))) return t.skip("the store is not taking orders right now");
+  if (!(await plansShown(page))) return t.skip("the store is not taking orders right now");
   await click(page, "1 Month");
   await click(page, "JazzCash");
   const other = await page.context().newPage();
