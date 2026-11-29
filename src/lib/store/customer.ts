@@ -452,7 +452,9 @@ export function showHowItWorks(customerId: string) {
 
 const creatingOrders = new Set<string>();
 const ORDERS_CLOSED = "Orders are closed right now";
-const ORDER_NOT_CREATED = "We couldn't create your order. Please check your internet and tap Create order again.";
+const OPEN_ORDER = "There is already an open order";
+const OPEN_ORDER_REPLY = "You already have an open order. Please wait for it to finish before starting a new one.";
+const ORDER_NOT_CREATED ="We couldn't create your order. Please check your internet and tap Create order again.";
 
 function newOrder(state: AppState, customerId: string): Order | null {
   const conversation = state.conversations[customerId];
@@ -514,6 +516,14 @@ export async function createOrder(customerId: string) {
   if (refusal?.includes(ORDERS_CLOSED)) {
     refreshData();
     tellOrdersClosed(customerId, "offline");
+    return;
+  }
+  if (refusal?.includes(OPEN_ORDER)) {
+    refreshData();
+    replyAsBot(customerId, (state) => {
+      addMessage(state, customerId, "bot", OPEN_ORDER_REPLY);
+      startFromMenu(state.conversations[customerId]);
+    });
     return;
   }
   if (refusal) {
