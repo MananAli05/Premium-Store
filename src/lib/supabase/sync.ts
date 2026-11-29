@@ -620,6 +620,11 @@ function unsentInserts() {
   return new Set(outbox.flatMap((op) => (op.kind === "insert" ? op.rows.map((row) => `${op.table}:${row[op.key]}`) : [])));
 }
 
+export async function loadLatestConfig() {
+  const { data } = await getActiveClient().from("store_config").select("*").maybeSingle();
+  if (data) applyRemoteChange((draft) => Object.assign(draft, configFromRow(data)));
+}
+
 export async function hasOpenOrderOnServer(customerId: string) {
   const { data, error } = await getActiveClient()
     .from("orders")

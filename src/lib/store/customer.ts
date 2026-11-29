@@ -3,7 +3,7 @@ import { formatDuration, getEffectiveStatus } from "../availability";
 import { serverNow } from "../clock";
 import { getSupabase } from "../supabase/client";
 import { uploadScreenshot } from "../supabase/screenshots";
-import { hasOpenOrderOnServer, refreshData, saveNow, stepsStuck } from "../supabase/sync";
+import { hasOpenOrderOnServer, loadLatestConfig, refreshData, saveNow, stepsStuck } from "../supabase/sync";
 import { recordUploadProblem } from "../supabase/uploadProblems";
 import type { AppState, Conversation, Customer, Message, Order, Stage, TicketKind } from "../types";
 import { DEVICE_BLOCKED_MESSAGE, deviceBlocked } from "../deviceBlock";
@@ -374,6 +374,14 @@ export async function chooseMenuOption(customerId: string, option: MenuOption) {
   updateState((state) => {
     addMessage(state, customerId, "customer", menuLabels[option]);
   });
+  checkingOrders.add(customerId);
+  await loadLatestConfig().catch(() => {});
+  checkingOrders.delete(customerId);
+  const lock = findMenuLock(getState(), customerId, option);
+  if (lock) {
+    replyAsBot(customerId, (state) => addMessage(state, customerId, "bot", lock.message));
+    return;
+  }
   const unseenOrder = option === "buy" && (await openOrderOnlyOnServer(customerId));
 
   replyAsBot(customerId, (state) => {
@@ -520,14 +528,22 @@ export async function createOrder(customerId: string) {
   });
 }
 
-export function cancelOrder(customerId: string) {
+const ORDER_NOT_CANCELLED = "We couldn't cancel your order. Please check your internet and try again.";
+
+export async function cancelOrder(customerId: string) {
   if (botIsReplying(customerId)) return;
   let cooldownStarted = false;
 
   updateState((state) => {
     addMessage(state, customerId, "customer", "I don't want to continue this order");
+  });
+
+  checkingOrders.add(customerId);
+  const refusal = await saveNow((state) => {
     const now = serverNow();
     const order = getActiveOrder(state, customerId);
+    state.conversations[customerId].stage = "menu";
+    state.conversations[customerId].activeOrderId = undefined;
     if (!order || !canStillPay(order)) return;
     order.status = "cancelled";
     order.reviewedAt = now;
@@ -541,14 +557,19 @@ export function cancelOrder(customerId: string) {
       cooldownStarted = true;
     }
   });
+  checkingOrders.delete(customerId);
+
+  if (refusal) {
+    refreshData();
+    replyAsBot(customerId, (state) => addMessage(state, customerId, "bot", ORDER_NOT_CANCELLED));
+    return;
+  }
 
   replyAsBot(customerId, (state) => {
     const message = cooldownStarted
       ? botText(state, "ordersPausedAfterCancels", { time_left: formatDuration(state.settings.timers.cancelCooldownMinutes) })
       : botText(state, "orderCancelled");
     addMessage(state, customerId, "bot", message);
-    state.conversations[customerId].stage = "menu";
-    state.conversations[customerId].activeOrderId = undefined;
   });
 }
 
@@ -669,7 +690,7 @@ function issueStage(state: AppState, customerId: string): Stage {
 }
 
 export async function submitSupportIssue(customerId: string, description: string, screenshot?: string): Promise<string | null> {
-  // The store may have closed while the customer was writing the issue.
+  await loadLatestConfig().catch(() => {});
   const status = getEffectiveStatus(getState().settings);
   if (status === "offline" || status === "away_closed") {
     updateState((state) => {
