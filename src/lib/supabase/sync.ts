@@ -633,7 +633,8 @@ export async function hasOpenOrderOnServer(customerId: string) {
     .eq("customer_id", customerId)
     .or(`status.in.(pending_review,rejected),and(status.eq.awaiting_payment,expires_at.gt.${serverNow()})`)
     .limit(1);
-  return !error && Boolean(data?.length);
+  if (error) return null;
+  return data.length > 0;
 }
 
 export function refreshData() {

@@ -2,21 +2,37 @@
 
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { refreshData } from "@/lib/supabase/sync";
+import { hasOpenOrderOnServer, refreshData } from "@/lib/supabase/sync";
 import BackToMenuButton from "./BackToMenuButton";
 
-const WAIT_MS = 10_000;
+const RETRY_MS = 3000;
 
 export default function MissingOrderNotice({ customerId }: { customerId: string }) {
-  const [gaveUp, setGaveUp] = useState(false);
+  const [noOpenOrder, setNoOpenOrder] = useState(false);
 
   useEffect(() => {
-    void refreshData();
-    const timer = setTimeout(() => setGaveUp(true), WAIT_MS);
-    return () => clearTimeout(timer);
-  }, []);
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
 
-  if (gaveUp) return <BackToMenuButton customerId={customerId} />;
+    async function check() {
+      const open = await hasOpenOrderOnServer(customerId);
+      if (stopped) return;
+      if (open === false) {
+        setNoOpenOrder(true);
+        return;
+      }
+      await refreshData().catch(() => {});
+      if (!stopped) timer = setTimeout(check, RETRY_MS);
+    }
+
+    void check();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [customerId]);
+
+  if (noOpenOrder) return <BackToMenuButton customerId={customerId} />;
 
   return (
     <div className="max-w-[560px] mx-auto flex items-center justify-center gap-2 py-3 text-[13.5px] text-[var(--muted)]">
