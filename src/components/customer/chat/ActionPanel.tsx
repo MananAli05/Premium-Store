@@ -7,6 +7,7 @@ import { useStepsStuck } from "@/hooks/useStepsStuck";
 import { findMenuLock, findOpenTicket } from "@/lib/store/customer";
 import { canStillPay, findOrderMethod, getActiveOrder } from "@/lib/store/helpers";
 import { getState } from "@/lib/store/state";
+import { confirmScreen, screenIsCurrent } from "@/lib/supabase/sync";
 import type { Conversation } from "@/lib/types";
 import type { OpenSheet } from "./ChatScreen";
 import BackToMenuButton from "./actions/BackToMenuButton";
@@ -35,8 +36,15 @@ export default function ActionPanel({ customerId, conversation, onOpenSheet }: A
   const { refreshing, online } = useConnection();
   const stuck = useStepsStuck();
 
+  function checkTap(event: React.MouseEvent) {
+    if (screenIsCurrent()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    confirmScreen();
+  }
+
   return (
-    <div className="border-t border-[var(--line)] bg-[var(--surface)] px-4 md:px-8 pt-3 pb-4 md:pt-4 md:pb-5 rise-in max-h-[52%] overflow-y-auto">
+    <div onClickCapture={checkTap} className="border-t border-[var(--line)] bg-[var(--surface)] px-4 md:px-8 pt-3 pb-4 md:pt-4 md:pb-5 rise-in max-h-[52%] overflow-y-auto">
       <div className="max-w-[860px] mx-auto">
         {refreshing ? (online ? <UpdatingNotice /> : <WaitingForInternet />) : stuck ? <WaitingForInternet /> : <StageActions customerId={customerId} conversation={conversation} onOpenSheet={onOpenSheet} />}
       </div>
@@ -86,6 +94,8 @@ function AwaitingPaymentActions({ customerId, onOpenSheet }: Omit<ActionPanelPro
 const MENU_STEPS = ["support", "choose_plan", "choose_method", "terms"];
 
 function StageActions({ customerId, conversation, onOpenSheet }: ActionPanelProps) {
+  const order = getActiveOrder(getState(), customerId);
+  if (order && canStillPay(order)) return <AwaitingPaymentActions customerId={customerId} onOpenSheet={onOpenSheet} />;
   const target = conversation.stage === "support" ? "support" : "buy";
   if (MENU_STEPS.includes(conversation.stage) && findMenuLock(getState(), customerId, target)) return <MenuOptions customerId={customerId} />;
   switch (conversation.stage) {

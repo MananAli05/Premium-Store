@@ -47,6 +47,21 @@ function recentlyWrittenColumns(tableName: string, id: string) {
 // Counts local changes, so a reload that raced with a tap is thrown away instead of undoing the tap.
 let localVersion = 0;
 
+const HEARD_RECENTLY_MS = 90_000;
+let lastHeardAt = 0;
+
+function heardFromServer() {
+  lastHeardAt = Date.now();
+}
+
+export function screenIsCurrent() {
+  return Date.now() - lastHeardAt < HEARD_RECENTLY_MS;
+}
+
+export function confirmScreen() {
+  void refreshAfterReturn();
+}
+
 export function getActiveClient() {
   if (!activeRole) throw new Error("Data sync has not started");
   return getSupabase(activeRole);
@@ -257,6 +272,7 @@ async function sendOutbox() {
     }
 
     setOnline(true);
+    heardFromServer();
     outbox.splice(0, batch.length);
     saveOutbox();
     if (result.error) {
@@ -325,6 +341,7 @@ export async function saveNow(change: (draft: AppState) => void): Promise<string
     await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
   }
 
+  heardFromServer();
   rememberChanges(changes);
   applyRemoteChange((draft) => tables.forEach((table) => changedRows(table, before, after).forEach((row) => table.apply(draft, row))));
   saveCache();
@@ -475,6 +492,7 @@ async function catchUpChanges(client: SupabaseClient): Promise<ChangesResult> {
     });
     changesSince = startedAt;
     saveCache();
+    heardFromServer();
     setRefreshing(false);
     return "done";
   }
@@ -662,6 +680,7 @@ async function applyEverything(client: SupabaseClient, { results, config, messag
     if (config.data) Object.assign(draft, configFromRow(config.data));
     draft.loaded = true;
   });
+  heardFromServer();
   setRefreshing(false);
   if (startedAt !== undefined) {
     changesSince = changesSupported ? startedAt : null;
@@ -686,6 +705,7 @@ function listenForChanges(client: SupabaseClient) {
         return;
       }
 
+      heardFromServer();
       const row = payload.new as Row;
       applyRemoteChange((draft) => mergeRemoteRow(draft, table, row));
     });

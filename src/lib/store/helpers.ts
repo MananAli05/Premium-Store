@@ -149,7 +149,9 @@ export function extractCodes(text: string) {
 
 export function getActiveOrder(state: AppState, customerId: string) {
   const orderId = state.conversations[customerId]?.activeOrderId;
-  return state.orders.find((order) => order.id === orderId);
+  const active = state.orders.find((order) => order.id === orderId);
+  if (active && canStillPay(active)) return active;
+  return state.orders.find((order) => order.customerId === customerId && canStillPay(order)) ?? active;
 }
 
 export function findOrderMethod(state: AppState, customerId: string) {

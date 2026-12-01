@@ -39,6 +39,22 @@ function upsertById<T extends { id: string }>(list: T[], item: T) {
   else list.push(item);
 }
 
+const ORDERS_TABLE: TableSync = {
+  name: "orders",
+  key: "id",
+  items: (state) => state.orders,
+  idOf: (item) => (item as Order).id,
+  toRow: (item) => orderToRow(item as Order),
+  readRows: (state) => state.orders.map(orderToRow),
+  apply: (state, row) => upsertById(state.orders, orderFromRow(row)),
+  remove: (state, id) => {
+    state.orders = state.orders.filter((order) => order.id !== id);
+  },
+  replaceAll: (state, rows) => {
+    state.orders = rows.map(orderFromRow).sort((a, b) => b.createdAt - a.createdAt);
+  },
+};
+
 export const tables: TableSync[] = [
   {
     name: "customers",
@@ -59,6 +75,7 @@ export const tables: TableSync[] = [
       if (customer && row.customer_number != null) customer.number = Number(row.customer_number);
     },
   },
+  ORDERS_TABLE,
   {
     name: "conversations",
     key: "customer_id",
@@ -80,21 +97,6 @@ export const tables: TableSync[] = [
         const conversation = conversationFromRow(row);
         state.conversations[conversation.customerId] = conversation;
       }
-    },
-  },
-  {
-    name: "orders",
-    key: "id",
-    items: (state) => state.orders,
-    idOf: (item) => (item as Order).id,
-    toRow: (item) => orderToRow(item as Order),
-    readRows: (state) => state.orders.map(orderToRow),
-    apply: (state, row) => upsertById(state.orders, orderFromRow(row)),
-    remove: (state, id) => {
-      state.orders = state.orders.filter((order) => order.id !== id);
-    },
-    replaceAll: (state, rows) => {
-      state.orders = rows.map(orderFromRow).sort((a, b) => b.createdAt - a.createdAt);
     },
   },
   {
