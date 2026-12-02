@@ -56,6 +56,18 @@ export function isRefreshing() {
   return refreshing;
 }
 
+let creatingOrder = false;
+
+export function setCreatingOrder(value: boolean) {
+  if (creatingOrder === value) return;
+  creatingOrder = value;
+  notify();
+}
+
+export function isCreatingOrder() {
+  return creatingOrder;
+}
+
 // Requests are answered, but slowly.
 export function setSlow(value: boolean) {
   if (slow === value) return;

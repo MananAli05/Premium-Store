@@ -535,8 +535,8 @@ test("tapping create order three times makes one order", async (t) => {
   await click(page, "1 Month");
   await click(page, "JazzCash");
   const button = page.locator("button:has-text('I agree, create order'), button:has-text('Create order')").last();
-  await Promise.all([button.click(), button.click({ force: true }).catch(() => {}), button.click({ force: true }).catch(() => {})]);
-  await wait(5000);
+  await Promise.all([1, 2, 3].map(() => button.click({ force: true, timeout: 3000 }).catch(() => {})));
+  await wait(8000);
   assert.equal(await page.locator("text=/^Order PS-/i").count(), 1);
   assert.equal(await page.locator("text=Create order").count(), 1);
   assert.deepEqual(errors, []);
@@ -585,5 +585,85 @@ test("a second tab cannot make an order while one is open", async (t) => {
   const showsOrder = await page.isVisible("button:has-text('Upload payment screenshot')");
   assert.ok(refused || showsOrder);
   assert.equal(await page.locator("text=/^Order PS-/i").count(), 1);
+  assert.deepEqual(errors, []);
+});
+
+async function toTerms(page) {
+  await click(page, "Buy a Subscription");
+  if (!(await plansShown(page))) return false;
+  await click(page, "1 Month");
+  await click(page, "JazzCash");
+  return true;
+}
+
+const orderSave = (route) => route.request().postData()?.includes('"table":"orders"');
+const createButton = "button:has-text('I agree, create order'), button:has-text('Create order')";
+
+test("while an order is being made no other button can be tapped", async (t) => {
+  const { page, errors } = await newCustomer();
+  if (!(await toTerms(page))) return t.skip("the store is not taking orders right now");
+  await page.route("**/rest/v1/rpc/save_changes", async (route) => {
+    if (orderSave(route)) await wait(6000);
+    await route.continue();
+  });
+  await page.click(createButton);
+  await wait(1500);
+  assert.ok(await page.isVisible("text=Creating your order"), "creating notice");
+  assert.equal(await page.locator("button:has-text('Back'), button:has-text('Main menu')").count(), 0, "no way out while creating");
+  await page.waitForSelector("button:has-text('Upload payment screenshot')", { timeout: 20000 });
+  assert.equal(await page.locator("text=/^Order PS-/i").count(), 1);
+  assert.deepEqual(errors, []);
+});
+
+test("an order whose answer is lost still opens the payment screen", async (t) => {
+  const { page, errors } = await newCustomer();
+  if (!(await toTerms(page))) return t.skip("the store is not taking orders right now");
+  let lost = false;
+  await page.route("**/rest/v1/rpc/save_changes", async (route) => {
+    if (!lost && orderSave(route)) {
+      lost = true;
+      await route.fetch();
+      return route.abort();
+    }
+    await route.continue();
+  });
+  await page.click(createButton);
+  await page.waitForSelector("button:has-text('Upload payment screenshot')", { timeout: 30000 });
+  assert.equal(await page.locator("text=/^Order PS-/i").count(), 1);
+  assert.equal(await page.locator("text=We couldn't create your order").count(), 0);
+  assert.equal(await page.locator("text=You already have an open order").count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test("an order made just before the page closed shows its payment details on return", async (t) => {
+  const { page } = await newCustomer();
+  if (!(await toTerms(page))) return t.skip("the store is not taking orders right now");
+  let sent;
+  const reached = new Promise((resolve) => (sent = resolve));
+  await page.route("**/rest/v1/rpc/save_changes", async (route) => {
+    if (!orderSave(route)) return route.continue();
+    await route.fetch();
+    sent();
+  });
+  await page.click(createButton);
+  await reached;
+  const context = page.context();
+  await page.close();
+  const back = await context.newPage();
+  await back.goto(BASE_URL, { timeout: 60000 });
+  await back.waitForSelector("button:has-text('Upload payment screenshot')", { timeout: 30000 });
+  assert.equal(await back.locator("text=/^Order PS-/i").count(), 1);
+});
+
+test("an order tapped with no internet is not made and asks to tap again", async (t) => {
+  const { page, errors } = await newCustomer();
+  if (!(await toTerms(page))) return t.skip("the store is not taking orders right now");
+  await page.context().setOffline(true);
+  await page.click(createButton);
+  await wait(8000);
+  assert.equal(await page.locator("button:has-text('Back'), button:has-text('Main menu')").count(), 0, "no way out while unsure");
+  await page.context().setOffline(false);
+  await page.waitForSelector("text=We couldn't create your order", { timeout: 30000 });
+  assert.equal(await page.locator("text=/^Order PS-/i").count(), 0);
   assert.deepEqual(errors, []);
 });

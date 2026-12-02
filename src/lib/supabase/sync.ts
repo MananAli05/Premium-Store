@@ -127,6 +127,11 @@ type Op =
   | { kind: "config"; row: Row; tries: number };
 
 const SAVE_NOW_ATTEMPTS = 3;
+const REQUEST_TIMEOUT_MS = 15_000;
+
+function requestTimeout() {
+  return typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(REQUEST_TIMEOUT_MS) : new AbortController().signal;
+}
 
 let outbox: Op[] = [];
 let outboxKey = "";
@@ -320,6 +325,7 @@ function changedRows(table: TableSync, before: AppState, after: AppState) {
 async function saveOnServer(ops: Op[]): Promise<WriteResult> {
   return getActiveClient()
     .rpc("save_changes", { ops })
+    .abortSignal(requestTimeout())
     .then(
       ({ error, status }) => ({ error, status }),
       (error: unknown) => ({ error: { message: String(error) }, status: 0 }),
@@ -650,7 +656,8 @@ export async function hasOpenOrderOnServer(customerId: string) {
     .select("id")
     .eq("customer_id", customerId)
     .or(`status.in.(pending_review,rejected),and(status.eq.awaiting_payment,expires_at.gt.${serverNow()})`)
-    .limit(1);
+    .limit(1)
+    .abortSignal(requestTimeout());
   if (error) return null;
   return data.length > 0;
 }

@@ -36,7 +36,7 @@ before(async () => {
   assert.ok(data.session, "Sign-up must return a session (email confirmation off)");
   userId = data.user.id;
 
-  assert.ifError((await db.from("customers").insert({ id: userId, email, created_at: now(), last_seen_at: now(), blocked: false, cancel_count: 0 })).error);
+  assert.ifError((await db.from("customers").insert({ id: userId, email, whatsapp: `03${String(Date.now()).slice(-9)}`, created_at: now(), last_seen_at: now(), blocked: false, cancel_count: 0 })).error);
   assert.ifError((await db.from("conversations").insert({ customer_id: userId, stage: "menu", unread_by_admin: 0, last_message_at: now() })).error);
 
   ({ data: config } = await db.from("store_config").select("settings, plans, methods").single());
@@ -79,6 +79,18 @@ test("a new order always gets the real price and starts unpaid", async (t) => {
 
   const cancel = await db.from("orders").update({ status: "cancelled" }).eq("id", orderId);
   assert.ifError(cancel.error);
+});
+
+test("an account without a WhatsApp number cannot make an order", async (t) => {
+  if (!storeOpen) return t.skip("store is closed right now");
+  const plan = config.plans.find((item) => item.active !== false);
+  const method = config.methods.find((item) => item.active !== false);
+  const { data: before } = await db.from("customers").select("whatsapp").eq("id", userId).single();
+  await db.from("orders").update({ status: "cancelled" }).eq("customer_id", userId).eq("status", "awaiting_payment");
+  assert.ifError((await db.from("customers").update({ whatsapp: null }).eq("id", userId)).error);
+  const { error } = await db.from("orders").insert({ id: id("PS"), customer_id: userId, plan_id: plan.id, plan_name: plan.name, amount: plan.price, method_name: method.name, status: "awaiting_payment", created_at: now(), expires_at: now() + 900000 });
+  await db.from("customers").update({ whatsapp: before.whatsapp }).eq("id", userId);
+  assert.match(error?.message ?? "", /WhatsApp number needed/);
 });
 
 test("a customer cannot post as the admin or send a code card", async () => {

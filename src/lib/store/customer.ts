@@ -8,7 +8,7 @@ import { recordUploadProblem } from "../supabase/uploadProblems";
 import type { AppState, Conversation, Customer, Message, Order, Stage, TicketKind } from "../types";
 import { DEVICE_BLOCKED_MESSAGE, deviceBlocked } from "../deviceBlock";
 import { validateName } from "../validation";
-import { hasWaitingReplies, isRefreshing } from "./connection";
+import { hasWaitingReplies, isCreatingOrder, isRefreshing, setCreatingOrder } from "./connection";
 import { ADMIN_CANCEL_REASON, addMessage, botText, canStillPay, createOrderNumber, createTicketNumber, fillPlaceholders, findCustomerTitle, getActiveOrder, notifyAdmin, replyAsBot } from "./helpers";
 import { customerMessages } from "./messageIndex";
 import { applyRemoteChange, getState, updateState } from "./state";
@@ -353,7 +353,7 @@ function startBuying(state: AppState, customerId: string) {
 const checkingOrders = new Set<string>();
 
 function botIsReplying(customerId: string) {
-  return checkingOrders.has(customerId) || isRefreshing() || stepsStuck() || Boolean(getState().conversations[customerId]?.typing) || hasWaitingReplies();
+  return checkingOrders.has(customerId) || isCreatingOrder() || isRefreshing() || stepsStuck() || Boolean(getState().conversations[customerId]?.typing) || hasWaitingReplies();
 }
 
 function knowsOpenOrder(state: AppState, customerId: string) {
@@ -439,9 +439,9 @@ export function showHowItWorks(customerId: string) {
   });
 }
 
-const creatingOrders = new Set<string>();
 const ORDERS_CLOSED = "Orders are closed right now";
-const OPEN_ORDER = "There is already an open order";
+const WHATSAPP_NEEDED = "WhatsApp number needed";
+const SERVER_CHECK_RETRY_MS = 3000;
 const OPEN_ORDER_REPLY = "You already have an open order. Please wait for it to finish before starting a new one.";
 const ORDER_NOT_CREATED ="We couldn't create your order. Please check your internet and tap Create order again.";
 
@@ -480,8 +480,19 @@ function tellOrdersClosed(customerId: string, status: "offline" | "away_closed")
   });
 }
 
+async function openOrderOnServer(customerId: string) {
+  for (;;) {
+    const open = await hasOpenOrderOnServer(customerId).catch(() => false);
+    if (open !== null) {
+      if (open) await refreshData();
+      return open;
+    }
+    await new Promise((resolve) => setTimeout(resolve, SERVER_CHECK_RETRY_MS));
+  }
+}
+
 export async function createOrder(customerId: string) {
-  if (botIsReplying(customerId) || creatingOrders.has(customerId) || getState().conversations[customerId]?.stage !== "terms") return;
+  if (botIsReplying(customerId) || getState().conversations[customerId]?.stage !== "terms") return;
 
   updateState((state) => {
     addMessage(state, customerId, "customer", "Create order");
@@ -494,35 +505,29 @@ export async function createOrder(customerId: string) {
     return;
   }
 
-  creatingOrders.add(customerId);
+  setCreatingOrder(true);
   const refusal = await saveNow((state) => {
     state.orders.unshift(order);
     state.conversations[customerId].activeOrderId = order.id;
     state.conversations[customerId].stage = "awaiting_payment";
+    addMessage(state, customerId, "bot", botText(state, "orderCreated", { order_id: order.id, plan: order.planName }), { kind: "payment", orderId: order.id });
   });
-  creatingOrders.delete(customerId);
+  const closedNow = refusal?.includes(ORDERS_CLOSED);
+  const needsWhatsApp = refusal?.includes(WHATSAPP_NEEDED);
+  const madeOnServer = Boolean(refusal) && !closedNow && !needsWhatsApp && (await openOrderOnServer(customerId));
+  setCreatingOrder(false);
 
-  if (refusal?.includes(ORDERS_CLOSED)) {
+  if (!refusal || madeOnServer) return;
+  if (closedNow) {
     refreshData();
     tellOrdersClosed(customerId, "offline");
     return;
   }
-  if (refusal?.includes(OPEN_ORDER)) {
+  if (needsWhatsApp) {
     refreshData();
-    replyAsBot(customerId, (state) => {
-      addMessage(state, customerId, "bot", OPEN_ORDER_REPLY);
-      startFromMenu(state.conversations[customerId]);
-    });
     return;
   }
-  if (refusal) {
-    replyAsBot(customerId, (state) => addMessage(state, customerId, "bot", ORDER_NOT_CREATED));
-    return;
-  }
-
-  replyAsBot(customerId, (state) => {
-    addMessage(state, customerId, "bot", botText(state, "orderCreated", { order_id: order.id, plan: order.planName }), { kind: "payment", orderId: order.id });
-  });
+  replyAsBot(customerId, (state) => addMessage(state, customerId, "bot", ORDER_NOT_CREATED));
 }
 
 const ORDER_NOT_CANCELLED = "We couldn't cancel your order. Please check your internet and try again.";

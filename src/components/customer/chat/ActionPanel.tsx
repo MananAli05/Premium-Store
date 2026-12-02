@@ -33,7 +33,7 @@ type ActionPanelProps = {
 };
 
 export default function ActionPanel({ customerId, conversation, onOpenSheet }: ActionPanelProps) {
-  const { refreshing, online } = useConnection();
+  const { refreshing, online, creatingOrder } = useConnection();
   const stuck = useStepsStuck();
 
   function checkTap(event: React.MouseEvent) {
@@ -46,7 +46,7 @@ export default function ActionPanel({ customerId, conversation, onOpenSheet }: A
   return (
     <div onClickCapture={checkTap} className="border-t border-[var(--line)] bg-[var(--surface)] px-4 md:px-8 pt-3 pb-4 md:pt-4 md:pb-5 rise-in max-h-[52%] overflow-y-auto">
       <div className="max-w-[860px] mx-auto">
-        {refreshing ? (online ? <UpdatingNotice /> : <WaitingForInternet />) : stuck ? <WaitingForInternet /> : <StageActions customerId={customerId} conversation={conversation} onOpenSheet={onOpenSheet} />}
+        {refreshing ? (online ? <UpdatingNotice /> : <WaitingForInternet />) : creatingOrder ? (online ? <CreatingOrderNotice /> : <WaitingForInternet />) : stuck ? <WaitingForInternet /> : <StageActions customerId={customerId} conversation={conversation} onOpenSheet={onOpenSheet} />}
       </div>
     </div>
   );
@@ -86,7 +86,6 @@ function AwaitingPaymentActions({ customerId, onOpenSheet }: Omit<ActionPanelPro
   if (order?.status === "awaiting_payment" && !canStillPay(order, now)) return <ClosingOrderNotice />;
   if (!order && getState().conversations[customerId]?.activeOrderId) return <MissingOrderNotice customerId={customerId} />;
   if (!order || !canStillPay(order, now)) return <BackToMenuButton customerId={customerId} />;
-  if (!getState().messages.some((message) => message.kind === "payment" && message.orderId === order.id)) return <CreatingOrderNotice />;
   return <PaymentActions customerId={customerId} method={findOrderMethod(getState(), customerId)} onOpenSheet={onOpenSheet} />;
 }
 
