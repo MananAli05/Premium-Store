@@ -37,7 +37,6 @@ before(async () => {
   userId = data.user.id;
 
   assert.ifError((await db.from("customers").insert({ id: userId, email, whatsapp: `03${String(Date.now()).slice(-9)}`, created_at: now(), last_seen_at: now(), blocked: false, cancel_count: 0 })).error);
-  assert.ifError((await db.from("conversations").insert({ customer_id: userId, stage: "menu", unread_by_admin: 0, last_message_at: now() })).error);
 
   ({ data: config } = await db.from("store_config").select("settings, plans, methods").single());
   const { data: status } = await db.rpc("effective_status");
