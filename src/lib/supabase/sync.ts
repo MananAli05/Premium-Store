@@ -425,7 +425,7 @@ async function fetchEverything(client: SupabaseClient, messagesSince?: number) {
 // After a full load, the regular checks ask only for rows changed since the last check (updated_at,
 // set by the database). Nothing changed means almost no data. Until the updated_at columns exist
 // (supabase/updates/023_updated_at.sql) the app keeps loading everything as before.
-const CHANGES_OVERLAP_MS = 15_000;
+const CHANGES_OVERLAP_MS = 2 * 60_000;
 const FULL_LOAD_EVERY_MS = 24 * 60 * 60_000;
 const CHAT_KEPT_MS = 15 * 24 * 60 * 60_000;
 let changesSince: number | null = null;
@@ -648,6 +648,23 @@ function unsentInserts() {
 export async function loadLatestConfig() {
   const { data } = await getActiveClient().from("store_config").select("*").maybeSingle();
   if (data) applyRemoteChange((draft) => Object.assign(draft, configFromRow(data)));
+}
+
+export async function loadOrderTruth(customerId: string) {
+  if (!activeRole) return null;
+  const client = getActiveClient();
+  const [orders, conversations, customers, messages] = await Promise.all([
+    client.from("orders").select("*").eq("customer_id", customerId).order("created_at", { ascending: false }).limit(10).abortSignal(requestTimeout()),
+    client.from("conversations").select("*").eq("customer_id", customerId).abortSignal(requestTimeout()),
+    client.from("customers").select("*").eq("id", customerId).abortSignal(requestTimeout()),
+    client.from("messages").select("*").eq("customer_id", customerId).not("order_id", "is", null).order("created_at", { ascending: false }).limit(20).abortSignal(requestTimeout()),
+  ]);
+  const loaded: Record<string, { data: Row[] | null; error: unknown }> = { orders, conversations, customers, messages };
+  if (Object.values(loaded).some((result) => result.error || !result.data)) return false;
+  applyRemoteChange((draft) => tables.forEach((table) => loaded[table.name]?.data?.forEach((row) => table.apply(draft, row))));
+  heardFromServer();
+  saveCache();
+  return true;
 }
 
 export async function hasOpenOrderOnServer(customerId: string) {

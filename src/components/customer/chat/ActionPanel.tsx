@@ -33,7 +33,7 @@ type ActionPanelProps = {
 };
 
 export default function ActionPanel({ customerId, conversation, onOpenSheet }: ActionPanelProps) {
-  const { refreshing, online, creatingOrder } = useConnection();
+  const { refreshing, online, orderWork } = useConnection();
   const stuck = useStepsStuck();
 
   function checkTap(event: React.MouseEvent) {
@@ -46,7 +46,7 @@ export default function ActionPanel({ customerId, conversation, onOpenSheet }: A
   return (
     <div onClickCapture={checkTap} className="border-t border-[var(--line)] bg-[var(--surface)] px-4 md:px-8 pt-3 pb-4 md:pt-4 md:pb-5 rise-in max-h-[52%] overflow-y-auto">
       <div className="max-w-[860px] mx-auto">
-        {refreshing ? (online ? <UpdatingNotice /> : <WaitingForInternet />) : creatingOrder ? (online ? <CreatingOrderNotice /> : <WaitingForInternet />) : stuck ? <WaitingForInternet /> : <StageActions customerId={customerId} conversation={conversation} onOpenSheet={onOpenSheet} />}
+        {refreshing ? (online ? <UpdatingNotice /> : <WaitingForInternet />) : orderWork ? (online ? <OrderWorkNotice text={orderWork} /> : <WaitingForInternet />) : stuck ? <WaitingForInternet /> : <StageActions customerId={customerId} conversation={conversation} onOpenSheet={onOpenSheet} />}
       </div>
     </div>
   );
@@ -70,11 +70,11 @@ function WaitingForInternet() {
   );
 }
 
-function CreatingOrderNotice() {
+function OrderWorkNotice({ text }: { text: string }) {
   return (
     <div className="flex items-center justify-center gap-2 py-3 text-[13.5px] text-[var(--muted)]">
       <Loader2 size={16} className="animate-spin" />
-      Creating your order…
+      {text}
     </div>
   );
 }

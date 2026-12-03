@@ -56,16 +56,16 @@ export function isRefreshing() {
   return refreshing;
 }
 
-let creatingOrder = false;
+let orderWork: string | null = null;
 
-export function setCreatingOrder(value: boolean) {
-  if (creatingOrder === value) return;
-  creatingOrder = value;
+export function setOrderWork(text: string | null) {
+  if (orderWork === text) return;
+  orderWork = text;
   notify();
 }
 
-export function isCreatingOrder() {
-  return creatingOrder;
+export function getOrderWork() {
+  return orderWork;
 }
 
 // Requests are answered, but slowly.

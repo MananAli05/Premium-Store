@@ -667,3 +667,40 @@ test("an order tapped with no internet is not made and asks to tap again", async
   assert.equal(await page.locator("text=/^Order PS-/i").count(), 0);
   assert.deepEqual(errors, []);
 });
+
+async function freezeUpdates(context) {
+  await context.routeWebSocket(/realtime/, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((message) => {
+      if (!String(message).includes("postgres_changes")) ws.send(message);
+    });
+    ws.onMessage((message) => server.send(message));
+  });
+  await context.route(/\/rest\/v1\/.*updated_at=gte/, (route) => route.fulfill({ status: 200, contentType: "application/json", body: "[]" }));
+}
+
+test("cancel on a screen that missed the order closing tells the real state", async (t) => {
+  const { page, errors } = await newCustomer();
+  if (!(await toTerms(page))) return t.skip("the store is not taking orders right now");
+  const context = page.context();
+  await freezeUpdates(context);
+  await page.reload();
+  await page.waitForSelector("text=Continue", { state: "detached", timeout: 30000 }).catch(() => {});
+  await page.click(createButton, { timeout: 30000 });
+  await page.waitForSelector("button:has-text('Upload payment screenshot')", { timeout: 30000 });
+
+  const other = await context.newPage();
+  await other.goto(BASE_URL, { timeout: 60000 });
+  await other.waitForSelector("button:has-text('Upload payment screenshot')", { timeout: 30000 });
+  await click(other, "Cancel");
+  await click(other, "Yes, cancel");
+  await other.waitForSelector("button:has-text('Buy a Subscription')", { timeout: 15000 });
+  await other.close();
+
+  assert.ok(await page.isVisible("button:has-text('Upload payment screenshot')"), "the first screen is still stale");
+  await click(page, "Cancel");
+  await click(page, "Yes, cancel");
+  await page.waitForSelector("button:has-text('Buy a Subscription')", { timeout: 20000 });
+  assert.equal(await page.locator("text=We couldn't cancel your order").count(), 0);
+  assert.deepEqual(errors, []);
+});

@@ -3,12 +3,12 @@ import { formatDuration, getEffectiveStatus } from "../availability";
 import { serverNow } from "../clock";
 import { getSupabase } from "../supabase/client";
 import { uploadScreenshot } from "../supabase/screenshots";
-import { hasOpenOrderOnServer, loadLatestConfig, refreshData, saveNow, stepsStuck } from "../supabase/sync";
+import { loadLatestConfig, loadOrderTruth, refreshData, saveNow, stepsStuck } from "../supabase/sync";
 import { recordUploadProblem } from "../supabase/uploadProblems";
 import type { AppState, Conversation, Customer, Message, Order, Stage, TicketKind } from "../types";
 import { DEVICE_BLOCKED_MESSAGE, deviceBlocked } from "../deviceBlock";
 import { validateName } from "../validation";
-import { hasWaitingReplies, isCreatingOrder, isRefreshing, setCreatingOrder } from "./connection";
+import { getOrderWork, hasWaitingReplies, isRefreshing, setOrderWork } from "./connection";
 import { ADMIN_CANCEL_REASON, addMessage, botText, canStillPay, createOrderNumber, createTicketNumber, fillPlaceholders, findCustomerTitle, getActiveOrder, notifyAdmin, replyAsBot } from "./helpers";
 import { customerMessages } from "./messageIndex";
 import { applyRemoteChange, getState, updateState } from "./state";
@@ -353,20 +353,36 @@ function startBuying(state: AppState, customerId: string) {
 const checkingOrders = new Set<string>();
 
 function botIsReplying(customerId: string) {
-  return checkingOrders.has(customerId) || isCreatingOrder() || isRefreshing() || stepsStuck() || Boolean(getState().conversations[customerId]?.typing) || hasWaitingReplies();
+  return checkingOrders.has(customerId) || Boolean(getOrderWork()) || isRefreshing() || stepsStuck() || Boolean(getState().conversations[customerId]?.typing) || hasWaitingReplies();
 }
 
 function knowsOpenOrder(state: AppState, customerId: string) {
   return state.orders.some((order) => order.customerId === customerId && (order.status === "pending_review" || order.status === "rejected" || (order.status === "awaiting_payment" && canStillPay(order))));
 }
 
+const ORDER_CHECK_RETRY_MS = 3000;
+
+async function readOrders(customerId: string, keepTrying: boolean) {
+  for (;;) {
+    const loaded = await loadOrderTruth(customerId).catch(() => false);
+    if (loaded !== false || !keepTrying) return loaded === true;
+    await new Promise((resolve) => setTimeout(resolve, ORDER_CHECK_RETRY_MS));
+  }
+}
+
+async function whileOrderWork<T>(text: string, work: () => Promise<T>) {
+  setOrderWork(text);
+  try {
+    return await work();
+  } finally {
+    setOrderWork(null);
+  }
+}
+
 async function checkWithServer(customerId: string, option: MenuOption) {
-  const askOrders = option === "buy" && !knowsOpenOrder(getState(), customerId);
   checkingOrders.add(customerId);
-  const [, open] = await Promise.all([loadLatestConfig().catch(() => {}), askOrders && hasOpenOrderOnServer(customerId)]);
-  if (open) await refreshData();
+  await Promise.all([loadLatestConfig().catch(() => {}), option === "buy" && readOrders(customerId, false)]);
   checkingOrders.delete(customerId);
-  return Boolean(open) && !knowsOpenOrder(getState(), customerId);
 }
 
 export async function chooseMenuOption(customerId: string, option: MenuOption) {
@@ -374,7 +390,7 @@ export async function chooseMenuOption(customerId: string, option: MenuOption) {
   updateState((state) => {
     addMessage(state, customerId, "customer", menuLabels[option]);
   });
-  const unseenOrder = await checkWithServer(customerId, option);
+  await checkWithServer(customerId, option);
   const lock = findMenuLock(getState(), customerId, option);
   if (lock) {
     replyAsBot(customerId, (state) => addMessage(state, customerId, "bot", lock.message));
@@ -382,10 +398,6 @@ export async function chooseMenuOption(customerId: string, option: MenuOption) {
   }
 
   replyAsBot(customerId, (state) => {
-    if (unseenOrder) {
-      addMessage(state, customerId, "bot", OPEN_ORDER_REPLY);
-      return;
-    }
     if (option === "buy") {
       startBuying(state, customerId);
       return;
@@ -441,8 +453,8 @@ export function showHowItWorks(customerId: string) {
 
 const ORDERS_CLOSED = "Orders are closed right now";
 const WHATSAPP_NEEDED = "WhatsApp number needed";
-const SERVER_CHECK_RETRY_MS = 3000;
-const OPEN_ORDER_REPLY = "You already have an open order. Please wait for it to finish before starting a new one.";
+const CREATING_ORDER = "Creating your order…";
+const CANCELLING_ORDER = "Cancelling your order…";
 const ORDER_NOT_CREATED ="We couldn't create your order. Please check your internet and tap Create order again.";
 
 function newOrder(state: AppState, customerId: string): Order | null {
@@ -480,17 +492,6 @@ function tellOrdersClosed(customerId: string, status: "offline" | "away_closed")
   });
 }
 
-async function openOrderOnServer(customerId: string) {
-  for (;;) {
-    const open = await hasOpenOrderOnServer(customerId).catch(() => false);
-    if (open !== null) {
-      if (open) await refreshData();
-      return open;
-    }
-    await new Promise((resolve) => setTimeout(resolve, SERVER_CHECK_RETRY_MS));
-  }
-}
-
 export async function createOrder(customerId: string) {
   if (botIsReplying(customerId) || getState().conversations[customerId]?.stage !== "terms") return;
 
@@ -505,26 +506,20 @@ export async function createOrder(customerId: string) {
     return;
   }
 
-  setCreatingOrder(true);
-  const refusal = await saveNow((state) => {
-    state.orders.unshift(order);
-    state.conversations[customerId].activeOrderId = order.id;
-    state.conversations[customerId].stage = "awaiting_payment";
-    addMessage(state, customerId, "bot", botText(state, "orderCreated", { order_id: order.id, plan: order.planName }), { kind: "payment", orderId: order.id });
+  const refusal = await whileOrderWork(CREATING_ORDER, async () => {
+    const refusal = await saveNow((state) => {
+      state.orders.unshift(order);
+      state.conversations[customerId].activeOrderId = order.id;
+      state.conversations[customerId].stage = "awaiting_payment";
+      addMessage(state, customerId, "bot", botText(state, "orderCreated", { order_id: order.id, plan: order.planName }), { kind: "payment", orderId: order.id });
+    });
+    if (refusal) await readOrders(customerId, true);
+    return refusal;
   });
-  const closedNow = refusal?.includes(ORDERS_CLOSED);
-  const needsWhatsApp = refusal?.includes(WHATSAPP_NEEDED);
-  const madeOnServer = Boolean(refusal) && !closedNow && !needsWhatsApp && (await openOrderOnServer(customerId));
-  setCreatingOrder(false);
 
-  if (!refusal || madeOnServer) return;
-  if (closedNow) {
-    refreshData();
+  if (!refusal || knowsOpenOrder(getState(), customerId) || refusal.includes(WHATSAPP_NEEDED)) return;
+  if (refusal.includes(ORDERS_CLOSED)) {
     tellOrdersClosed(customerId, "offline");
-    return;
-  }
-  if (needsWhatsApp) {
-    refreshData();
     return;
   }
   replyAsBot(customerId, (state) => addMessage(state, customerId, "bot", ORDER_NOT_CREATED));
@@ -532,18 +527,29 @@ export async function createOrder(customerId: string) {
 
 const ORDER_NOT_CANCELLED = "We couldn't cancel your order. Please check your internet and try again.";
 
-export async function cancelOrder(customerId: string) {
-  if (botIsReplying(customerId)) return;
-  let cooldownStarted = false;
+const NO_ORDER_TO_CANCEL = "There is no open order to cancel.";
+const ORDER_ALREADY_CLOSED: Partial<Record<Order["status"], string>> = {
+  pending_review: "Your payment proof is already with our team, so this order can't be cancelled now.",
+  rejected: "Our team is already checking this order, so it can't be cancelled now. Please see the messages above.",
+  completed: "This order is already completed. Your code is in the chat above.",
+  expired: "This order already closed because the payment time ran out.",
+};
 
-  updateState((state) => {
-    addMessage(state, customerId, "customer", "I don't want to continue this order");
-  });
+function cancelReply(state: AppState, customerId: string, orderId: string | undefined, refusal: string | null) {
+  const order = state.orders.find((item) => item.id === orderId);
+  if (!order) return NO_ORDER_TO_CANCEL;
+  const status = order.status === "awaiting_payment" && !canStillPay(order) ? "expired" : order.status;
+  if (refusal && status !== "cancelled") return ORDER_ALREADY_CLOSED[status] ?? ORDER_NOT_CANCELLED;
+  const pausedUntil = state.customers.find((item) => item.id === customerId)?.cancelCooldownUntil ?? 0;
+  const now = serverNow();
+  if (pausedUntil <= now) return botText(state, "orderCancelled");
+  return botText(state, "ordersPausedAfterCancels", { time_left: formatDuration(Math.ceil((pausedUntil - now) / MINUTE)) });
+}
 
-  checkingOrders.add(customerId);
-  const refusal = await saveNow((state) => {
+function cancelChange(customerId: string, orderId: string | undefined) {
+  return (state: AppState) => {
     const now = serverNow();
-    const order = getActiveOrder(state, customerId);
+    const order = state.orders.find((item) => item.id === orderId);
     state.conversations[customerId].stage = "menu";
     state.conversations[customerId].activeOrderId = undefined;
     if (!order || !canStillPay(order)) return;
@@ -556,23 +562,28 @@ export async function cancelOrder(customerId: string) {
     const recentCancels = state.orders.filter((item) => item.customerId === customerId && item.status === "cancelled" && item.rejectReason !== ADMIN_CANCEL_REASON && (item.reviewedAt ?? 0) >= windowStart).length;
     if (recentCancels >= state.settings.limits.cancelsBeforeCooldown) {
       customer.cancelCooldownUntil = now + state.settings.timers.cancelCooldownMinutes * MINUTE;
-      cooldownStarted = true;
     }
-  });
-  checkingOrders.delete(customerId);
+  };
+}
 
-  if (refusal) {
-    refreshData();
-    replyAsBot(customerId, (state) => addMessage(state, customerId, "bot", ORDER_NOT_CANCELLED));
-    return;
-  }
+export async function cancelOrder(customerId: string) {
+  if (botIsReplying(customerId)) return;
+  const orderId = getActiveOrder(getState(), customerId)?.id;
 
-  replyAsBot(customerId, (state) => {
-    const message = cooldownStarted
-      ? botText(state, "ordersPausedAfterCancels", { time_left: formatDuration(state.settings.timers.cancelCooldownMinutes) })
-      : botText(state, "orderCancelled");
-    addMessage(state, customerId, "bot", message);
+  updateState((state) => {
+    addMessage(state, customerId, "customer", "I don't want to continue this order");
   });
+
+  const refusal = await whileOrderWork(CANCELLING_ORDER, async () => {
+    if (!(await readOrders(customerId, false))) return ORDER_NOT_CANCELLED;
+    const shown = getState().orders.find((item) => item.id === orderId);
+    if (!shown || !canStillPay(shown)) return NO_ORDER_TO_CANCEL;
+    const refusal = await saveNow(cancelChange(customerId, orderId));
+    if (refusal) await readOrders(customerId, true);
+    return refusal;
+  });
+
+  replyAsBot(customerId, (state) => addMessage(state, customerId, "bot", cancelReply(state, customerId, orderId, refusal)));
 }
 
 const ORDER_TIME_ENDED = "Your payment time ended, so this order was closed. Please create a new order.";
@@ -581,17 +592,31 @@ const PROOF_REFUSALS: Record<string, string> = {
   "This order can no longer be changed": "This order is already closed, so your proof was not saved. Please check the chat.",
 };
 
+const PROOF_NOT_SAVED = "Your proof could not be saved. Please check your internet and try again.";
+const NO_OPEN_ORDER = "No open order found.";
+
+function proofClosedReply(order: Order | undefined) {
+  if (!order) return NO_OPEN_ORDER;
+  if (order.status === "pending_review") return null;
+  if (order.status === "completed") return ORDER_ALREADY_CLOSED.completed!;
+  if (order.status === "cancelled") return "This order was cancelled, so your proof was not saved. Please create a new order.";
+  return ORDER_TIME_ENDED;
+}
+
 export async function submitPaymentProof(customerId: string, screenshot: string, senderName: string): Promise<string | null> {
-  const order = getActiveOrder(getState(), customerId);
-  if (!order) return "No open order found.";
-  if (!canStillPay(order)) {
-    recordUploadProblem(`Order ${order.id} time ended before submit`);
-    return ORDER_TIME_ENDED;
-  }
+  const orderId = getActiveOrder(getState(), customerId)?.id;
+  if (!orderId) return NO_OPEN_ORDER;
 
   const name = senderName.trim();
   const nameProblem = validateName(name, "Sender account name");
   if (nameProblem) return nameProblem;
+
+  if (!(await readOrders(customerId, false))) return PROOF_NOT_SAVED;
+  const order = getState().orders.find((item) => item.id === orderId);
+  if (!order || !canStillPay(order)) {
+    recordUploadProblem(`Order ${orderId} closed before submit`);
+    return proofClosedReply(order);
+  }
 
   let screenshotPath: string;
   try {
@@ -629,15 +654,12 @@ export async function submitPaymentProof(customerId: string, screenshot: string,
     state.conversations[customerId].stage = "menu";
   });
 
-  if (refusal?.includes("Payment proof already sent")) {
-    refreshData();
-    return null;
-  }
-  if (refusal) {
-    recordUploadProblem(`Order ${order.id} not saved: ${refusal}`);
-    return PROOF_REFUSALS[refusal] ?? "Your proof could not be saved. Please check your internet and try again.";
-  }
-  return null;
+  if (!refusal) return null;
+  await readOrders(customerId, true);
+  const saved = getState().orders.find((item) => item.id === order.id);
+  if (saved?.status === "pending_review") return null;
+  recordUploadProblem(`Order ${order.id} not saved: ${refusal}`);
+  return saved && !canStillPay(saved) ? proofClosedReply(saved) : (PROOF_REFUSALS[refusal] ?? PROOF_NOT_SAVED);
 }
 
 const SCREENSHOT_NOT_SENT = "Your screenshot could not be sent. Please try again, or remove it and send without it.";
