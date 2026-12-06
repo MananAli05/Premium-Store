@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
-const supabaseSocket = supabaseUrl.replace(/^https:/, "wss:");
+const supabaseHosts = [process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_API_URL].filter(Boolean).join(" ");
+const supabaseSockets = supabaseHosts.replace(/https:/g, "wss:");
 const isDev = process.env.NODE_ENV !== "production";
 const buildId =
   process.env.WORKERS_CI_COMMIT_SHA ?? process.env.VERCEL_GIT_COMMIT_SHA ?? "";
@@ -12,10 +12,10 @@ const contentSecurityPolicy = [
   // `script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com${isDev ? " 'unsafe-eval'" : ""}`,
   `script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com https://pagead2.googlesyndication.com https://*.adtrafficquality.google${isDev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
-  `img-src 'self' data: blob: ${supabaseUrl} https://res.cloudinary.com https://*.adtrafficquality.google`,
+  `img-src 'self' data: blob: ${supabaseHosts} https://res.cloudinary.com https://*.adtrafficquality.google`,
   "font-src 'self' data:",
   // data: and blob: let the app turn a picked image into a file before uploading it.
-  `connect-src 'self' data: blob: ${supabaseUrl} ${supabaseSocket} https://api.cloudinary.com https://cloudflareinsights.com https://*.adtrafficquality.google https://pagead2.googlesyndication.com`,
+  `connect-src 'self' data: blob: ${supabaseHosts} ${supabaseSockets} https://api.cloudinary.com https://cloudflareinsights.com https://*.adtrafficquality.google https://pagead2.googlesyndication.com`,
   "frame-src 'self' https://googleads.g.doubleclick.net https://*.adtrafficquality.google https://www.google.com",
   "object-src 'none'",
   "base-uri 'self'",
