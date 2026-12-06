@@ -5,7 +5,7 @@ import { timeoutSignal } from "@/lib/timeoutSignal";
 
 export type Signal = { bars: number; ms: number | null };
 
-const url = `${process.env.NEXT_PUBLIC_SUPABASE_URL ?? ""}/auth/v1/health`;
+const url = `${process.env.NEXT_PUBLIC_SUPABASE_API_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || ""}/auth/v1/health`;
 const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? "";
 const EVERY_MS = 10_000;
 const TIMEOUT_MS = 5_000;
