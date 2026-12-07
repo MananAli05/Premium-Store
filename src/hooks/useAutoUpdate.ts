@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect } from "react";
+import { getOrderWork } from "@/lib/store/connection";
 import { hasUnsentSteps } from "@/lib/supabase/sync";
 
 const runningVersion = process.env.NEXT_PUBLIC_BUILD_ID ?? "";
+const CHECK_EVERY_MS = 5 * 60_000;
 
 async function latestVersion() {
   const response = await fetch("/api/version", { cache: "no-store" }).catch(() => null);
@@ -12,17 +14,24 @@ async function latestVersion() {
   return version || null;
 }
 
+const busy = () => hasUnsentSteps() || getOrderWork() !== null;
+
 export function useAutoUpdate(ready: boolean) {
   useEffect(() => {
     if (!ready || !runningVersion) return;
 
     const updateIfNew = async () => {
-      if (document.visibilityState !== "visible" || hasUnsentSteps()) return;
+      if (document.visibilityState !== "visible" || busy()) return;
       const latest = await latestVersion();
-      if (latest && latest !== runningVersion && !hasUnsentSteps()) window.location.reload();
+      if (latest && latest !== runningVersion && !busy()) window.location.reload();
     };
 
+    void updateIfNew();
+    const timer = setInterval(updateIfNew, CHECK_EVERY_MS);
     document.addEventListener("visibilitychange", updateIfNew);
-    return () => document.removeEventListener("visibilitychange", updateIfNew);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", updateIfNew);
+    };
   }, [ready]);
 }
