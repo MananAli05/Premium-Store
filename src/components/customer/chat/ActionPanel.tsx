@@ -5,7 +5,7 @@ import { useConnection } from "@/hooks/useConnection";
 import { useNow } from "@/hooks/useNow";
 import { useStepsStuck } from "@/hooks/useStepsStuck";
 import { findMenuLock, findOpenTicket } from "@/lib/store/customer";
-import { canStillPay, findOrderMethod, getActiveOrder } from "@/lib/store/helpers";
+import { canStillPay, findOpenOrder, findOrderMethod, getActiveOrder } from "@/lib/store/helpers";
 import { getState } from "@/lib/store/state";
 import { confirmScreen, screenIsCurrent } from "@/lib/supabase/sync";
 import type { Conversation } from "@/lib/types";
@@ -83,7 +83,7 @@ function AwaitingPaymentActions({ customerId, onOpenSheet }: Omit<ActionPanelPro
   const now = useNow(1000);
   const order = getActiveOrder(getState(), customerId);
   if (order?.status === "pending_review") return <PendingOrderNotice customerId={customerId} />;
-  if (order?.status === "awaiting_payment" && !canStillPay(order, now)) return <ClosingOrderNotice />;
+  if (order?.status === "awaiting_payment" && !canStillPay(order, now)) return <ClosingOrderNotice customerId={customerId} />;
   if (!order && getState().conversations[customerId]?.activeOrderId) return <MissingOrderNotice customerId={customerId} />;
   if (!order || !canStillPay(order, now)) return <BackToMenuButton customerId={customerId} />;
   return <PaymentActions customerId={customerId} method={findOrderMethod(getState(), customerId)} onOpenSheet={onOpenSheet} />;
@@ -93,8 +93,7 @@ function AwaitingPaymentActions({ customerId, onOpenSheet }: Omit<ActionPanelPro
 const MENU_STEPS = ["support", "choose_plan", "choose_method", "terms"];
 
 function StageActions({ customerId, conversation, onOpenSheet }: ActionPanelProps) {
-  const order = getActiveOrder(getState(), customerId);
-  if (order && canStillPay(order)) return <AwaitingPaymentActions customerId={customerId} onOpenSheet={onOpenSheet} />;
+  if (findOpenOrder(getState(), customerId)) return <AwaitingPaymentActions customerId={customerId} onOpenSheet={onOpenSheet} />;
   const target = conversation.stage === "support" ? "support" : "buy";
   if (MENU_STEPS.includes(conversation.stage) && findMenuLock(getState(), customerId, target)) return <MenuOptions customerId={customerId} />;
   switch (conversation.stage) {

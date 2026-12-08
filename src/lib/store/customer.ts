@@ -370,6 +370,10 @@ async function readOrders(customerId: string, keepTrying: boolean) {
   }
 }
 
+export function refreshOrders(customerId: string) {
+  return readOrders(customerId, false);
+}
+
 async function whileOrderWork<T>(text: string, work: () => Promise<T>) {
   setOrderWork(text);
   try {
@@ -381,16 +385,22 @@ async function whileOrderWork<T>(text: string, work: () => Promise<T>) {
 
 async function checkWithServer(customerId: string, option: MenuOption) {
   checkingOrders.add(customerId);
-  await Promise.all([loadLatestConfig().catch(() => {}), option === "buy" && readOrders(customerId, false)]);
+  const [, ordersRead] = await Promise.all([loadLatestConfig().catch(() => {}), option !== "buy" || readOrders(customerId, false)]);
   checkingOrders.delete(customerId);
+  return ordersRead;
 }
+
+const ORDERS_NOT_CHECKED = "We couldn't check your orders. Please check your internet and try again.";
 
 export async function chooseMenuOption(customerId: string, option: MenuOption) {
   if (botIsReplying(customerId) || findMenuLock(getState(), customerId, option)) return;
   updateState((state) => {
     addMessage(state, customerId, "customer", menuLabels[option]);
   });
-  await checkWithServer(customerId, option);
+  if (!(await checkWithServer(customerId, option))) {
+    replyAsBot(customerId, (state) => addMessage(state, customerId, "bot", ORDERS_NOT_CHECKED));
+    return;
+  }
   const lock = findMenuLock(getState(), customerId, option);
   if (lock) {
     replyAsBot(customerId, (state) => addMessage(state, customerId, "bot", lock.message));
@@ -578,11 +588,15 @@ export async function cancelOrder(customerId: string) {
     if (!(await readOrders(customerId, false))) return ORDER_NOT_CANCELLED;
     const shown = getState().orders.find((item) => item.id === orderId);
     if (!shown || !canStillPay(shown)) return NO_ORDER_TO_CANCEL;
-    const refusal = await saveNow(cancelChange(customerId, orderId));
+    const refusal = await saveNow((state) => {
+      cancelChange(customerId, orderId)(state);
+      addMessage(state, customerId, "bot", cancelReply(state, customerId, orderId, null));
+    });
     if (refusal) await readOrders(customerId, true);
     return refusal;
   });
 
+  if (refusal === null) return;
   replyAsBot(customerId, (state) => addMessage(state, customerId, "bot", cancelReply(state, customerId, orderId, refusal)));
 }
 

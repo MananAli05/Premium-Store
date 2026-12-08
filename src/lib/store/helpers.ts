@@ -147,11 +147,17 @@ export function extractCodes(text: string) {
   return words.filter((word) => /\d/.test(word));
 }
 
+export function findOpenOrder(state: AppState, customerId: string) {
+  const activeId = state.conversations[customerId]?.activeOrderId;
+  const open = state.orders.filter((order) => order.customerId === customerId && order.status === "awaiting_payment");
+  return open.find((order) => order.id === activeId) ?? open.reduce<Order | undefined>((latest, order) => (!latest || order.createdAt > latest.createdAt ? order : latest), undefined);
+}
+
 export function getActiveOrder(state: AppState, customerId: string) {
   const orderId = state.conversations[customerId]?.activeOrderId;
   const active = state.orders.find((order) => order.id === orderId);
   if (active && canStillPay(active)) return active;
-  return state.orders.find((order) => order.customerId === customerId && canStillPay(order)) ?? active;
+  return state.orders.find((order) => order.customerId === customerId && canStillPay(order)) ?? findOpenOrder(state, customerId) ?? active;
 }
 
 export function findOrderMethod(state: AppState, customerId: string) {

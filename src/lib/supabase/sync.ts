@@ -239,7 +239,7 @@ async function sendBatch(client: SupabaseClient, batch: Op[]): Promise<WriteResu
   return await saveOnServer(batch);
 }
 
-function botIsTyping() {
+export function botIsTyping() {
   return Object.values(getState().conversations).some((conversation) => conversation.typing);
 }
 
@@ -350,7 +350,7 @@ export async function saveNow(change: (draft: AppState) => void): Promise<string
   heardFromServer();
   rememberChanges(changes);
   applyRemoteChange((draft) => tables.forEach((table) => changedRows(table, before, after).forEach((row) => table.apply(draft, row))));
-  saveCache();
+  writeCache();
   return null;
 }
 

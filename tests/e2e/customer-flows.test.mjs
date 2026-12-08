@@ -704,3 +704,62 @@ test("cancel on a screen that missed the order closing tells the real state", as
   assert.equal(await page.locator("text=We couldn't cancel your order").count(), 0);
   assert.deepEqual(errors, []);
 });
+
+test("an open order keeps only the payment screen through reloads", async (t) => {
+  const { page, errors } = await newCustomer();
+  if (!(await createOrder(page))) return t.skip("the store is not taking orders right now");
+  for (let i = 0; i < 3; i++) {
+    await page.reload();
+    await page.waitForSelector("button:has-text('Upload payment screenshot')", { timeout: 30000 });
+    assert.equal(await page.locator("button:has-text('Buy a Subscription')").count(), 0, "no menu while the order is open");
+  }
+  assert.deepEqual(errors, []);
+});
+
+test("an open order never shows the menu, even with a wrong phone clock and a chat that says menu", async (t) => {
+  const { page, errors } = await newCustomer();
+  if (!(await createOrder(page))) return t.skip("the store is not taking orders right now");
+  await page.evaluate(() => localStorage.setItem("premium-store-clock-offset", String(25 * 60_000)));
+  await page.route(/\/api\/time/, (route) => route.abort());
+  await page.route(/\/rest\/v1\/conversations/, async (route) => {
+    const response = await route.fetch();
+    const rows = await response.json().catch(() => null);
+    if (!Array.isArray(rows)) return route.fulfill({ response });
+    await route.fulfill({ response, json: rows.map((row) => ({ ...row, stage: "menu", active_order_id: null })) });
+  });
+  await page.reload();
+  await page.waitForSelector("text=/Upload payment screenshot|Payment time is over/", { timeout: 30000 });
+  await wait(5000);
+  assert.equal(await page.locator("button:has-text('Buy a Subscription')").count(), 0, "no menu while the order is open");
+  assert.deepEqual(errors, []);
+});
+
+test("buy does not start when the orders cannot be checked", async () => {
+  const { page, errors } = await newCustomer();
+  await page.route(/\/rest\/v1\/orders/, (route) => route.abort());
+  await click(page, "Buy a Subscription");
+  await page.waitForSelector("text=We couldn't check your orders", { timeout: 30000 });
+  assert.equal(await page.locator("button:has-text('1 Month')").count(), 0, "no plans without the check");
+  assert.deepEqual(errors, []);
+});
+
+test("the cancel reply is saved with the cancel even if the page closes at once", async (t) => {
+  const { page } = await newCustomer();
+  if (!(await createOrder(page))) return t.skip("the store is not taking orders right now");
+  let saved;
+  const cancelSaved = new Promise((resolve) => (saved = resolve));
+  await page.route("**/rest/v1/rpc/save_changes", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response });
+    if ((route.request().postData() ?? "").includes('"cancelled"')) saved();
+  });
+  await click(page, "Cancel");
+  await page.click("button:has-text('Yes, cancel')");
+  await cancelSaved;
+  const context = page.context();
+  await page.close();
+  const back = await context.newPage();
+  await back.goto(BASE_URL, { timeout: 60000 });
+  await back.waitForSelector("text=/Anything else we can help with|new orders are paused/i", { timeout: 30000 });
+  await back.waitForSelector("button:has-text('Buy a Subscription')", { timeout: 30000 });
+});

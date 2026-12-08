@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect } from "react";
-import { getOrderWork } from "@/lib/store/connection";
-import { hasUnsentSteps } from "@/lib/supabase/sync";
+import { getOrderWork, hasWaitingReplies } from "@/lib/store/connection";
+import { botIsTyping, hasUnsentSteps } from "@/lib/supabase/sync";
 
 const runningVersion = process.env.NEXT_PUBLIC_BUILD_ID ?? "";
 const CHECK_EVERY_MS = 5 * 60_000;
@@ -14,7 +14,7 @@ async function latestVersion() {
   return version || null;
 }
 
-const busy = () => hasUnsentSteps() || getOrderWork() !== null;
+const busy = () => hasUnsentSteps() || getOrderWork() !== null || botIsTyping() || hasWaitingReplies();
 
 export function useAutoUpdate(ready: boolean) {
   useEffect(() => {
