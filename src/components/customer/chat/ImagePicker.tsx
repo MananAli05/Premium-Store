@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ClipboardPaste, ImageIcon } from "lucide-react";
+import { ImageIcon } from "lucide-react";
 import { chromeLink, galleryAccept, isAndroid, isImageFile, isInAppBrowser, isUcBrowser, prepareImageWithStatus } from "@/lib/browser";
 import { forgetPicking, rememberPicking } from "@/lib/pickingMemory";
 import { recordUploadProblem } from "@/lib/supabase/uploadProblems";
@@ -9,7 +9,6 @@ import { recordUploadProblem } from "@/lib/supabase/uploadProblems";
 const WAIT_FOR_FILE_MS = 1500;
 const TRIES_BEFORE_FILES = 2;
 const LOW_MEMORY = "Your phone ran low on memory. Close other apps and tabs, then choose the picture again.";
-const NOTHING_TO_PASTE = "No picture found. Open the screenshot in your gallery, tap Copy, then try again.";
 
 type ImagePickerProps = {
   image: string | null;
@@ -31,7 +30,6 @@ export default function ImagePicker({ image, onChange, label = "Choose screensho
   const [failures, setFailures] = useState(pageReloaded ? 1 : 0);
   const [filesFailed, setFilesFailed] = useState(false);
   const [weakBrowser] = useState(() => isInAppBrowser() || isUcBrowser());
-  const [canPaste] = useState(() => typeof navigator.clipboard?.read === "function");
 
   useEffect(() => () => stopWaiting.current?.(), []);
 
@@ -105,27 +103,6 @@ export default function ImagePicker({ image, onChange, label = "Choose screensho
     input.value = "";
   };
 
-  const pasteImage = async () => {
-    try {
-      for (const item of await navigator.clipboard.read()) {
-        const type = item.types.find((name) => name.startsWith("image/"));
-        if (type) return await addFile(new File([await item.getType(type)], "pasted.png", { type }), false);
-      }
-      setError(NOTHING_TO_PASTE);
-    } catch {
-      setError(NOTHING_TO_PASTE);
-    }
-  };
-
-  useEffect(() => {
-    const onPaste = (event: ClipboardEvent) => {
-      const file = Array.from(event.clipboardData?.files ?? []).find((item) => item.type.startsWith("image/"));
-      if (file) void addFile(file, false);
-    };
-    document.addEventListener("paste", onPaste);
-    return () => document.removeEventListener("paste", onPaste);
-  });
-
   const tries = failures + failedUploads;
   const useFiles = !image && tries >= TRIES_BEFORE_FILES;
 
@@ -161,21 +138,6 @@ export default function ImagePicker({ image, onChange, label = "Choose screensho
           </div>
         )}
       </button>
-      {canPaste && !image && (
-        <>
-          <div className="my-3 flex items-center gap-3 text-[12px] text-[var(--muted)] before:h-px before:flex-1 before:bg-[var(--line)] after:h-px after:flex-1 after:bg-[var(--line)]">or</div>
-          <button
-            type="button"
-            disabled={loading}
-            onClick={pasteImage}
-            className="w-full flex items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--surface)] py-3 text-[14px] font-semibold text-[var(--text)] hover:border-[color-mix(in_srgb,var(--accent)_55%,transparent)] transition"
-          >
-            <ClipboardPaste size={17} />
-            Paste screenshot
-          </button>
-          <p className="mt-2 text-[12px] text-[var(--muted)]">Gallery not working? Open the screenshot in your gallery, tap Copy, then come back and tap Paste screenshot.</p>
-        </>
-      )}
       {image && (
         <button type="button" onClick={() => onChange(null)} className="mt-2 text-[12.5px] text-[var(--muted)] hover:text-[var(--text)]">
           Remove screenshot

@@ -764,25 +764,3 @@ test("the cancel reply is saved with the cancel even if the page closes at once"
   await back.waitForSelector("text=/Anything else we can help with|new orders are paused/i", { timeout: 30000 });
   await back.waitForSelector("button:has-text('Buy a Subscription')", { timeout: 30000 });
 });
-
-test("a copied screenshot can be pasted without opening the gallery", async (t) => {
-  const { page, errors } = await newCustomer();
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(BASE_URL).origin });
-  if (!(await createOrder(page))) return t.skip("the store is not taking orders right now");
-  const uploads = [];
-  await page.route(/cloudinary|\/api\/upload/, (route) => {
-    uploads.push(route.request().url());
-    return route.abort();
-  });
-  await click(page, "Upload payment screenshot");
-  await page.evaluate(async () => {
-    const canvas = Object.assign(document.createElement("canvas"), { width: 40, height: 40 });
-    canvas.getContext("2d").fillRect(0, 0, 40, 40);
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
-    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-  });
-  await click(page, "Paste screenshot");
-  await page.waitForSelector("img[alt='Selected screenshot']", { timeout: 15000 });
-  assert.deepEqual(uploads, [], "nothing is uploaded until the customer submits");
-  assert.deepEqual(errors, []);
-});
