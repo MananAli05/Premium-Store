@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useAuthUser } from "@/hooks/useAuthUser";
 import { useIsDesktop } from "@/hooks/useIsDesktop";
-import { markDeviceBlocked } from "@/lib/deviceBlock";
+import { markDeviceBlocked, recordDevice } from "@/lib/deviceBlock";
 import { usePresence } from "@/hooks/usePresence";
 import { textColorFor } from "@/lib/format";
 import { ensureCustomerProfile, signOut } from "@/lib/store/customer";
@@ -28,7 +28,13 @@ export default function CustomerApp() {
   useEffect(() => {
     if (!user) return;
     hadProfile.current = false;
-    startSync("customer").then(() => ensureCustomerProfile(user));
+    startSync("customer")
+      .then(() => ensureCustomerProfile(user))
+      .then(recordDevice)
+      .then(async (blocked) => {
+        if (blocked) await signOut().then(stopSync);
+      })
+      .catch(() => {});
   }, [user]);
 
   // The session ended: the next sign-in starts a fresh load.

@@ -5,7 +5,7 @@ import { Lock, ShieldCheck, Timer, Zap } from "lucide-react";
 import { classNames } from "@/lib/format";
 import SecretInput from "@/components/SecretInput";
 import { NO_INTERNET_MESSAGE, isOnline } from "@/lib/store/connection";
-import { markDeviceBlocked } from "@/lib/deviceBlock";
+import { DEVICE_BLOCKED_MESSAGE, deviceBlocked, deviceBlockedOnServer, markDeviceBlocked } from "@/lib/deviceBlock";
 import { checkEmailStatus, emailBlocksDevice, findBlockReason, requestPinReset, signIn, signUp } from "@/lib/store/customer";
 import { cleanDigits, cleanEmail, limits, validateEmail, validatePin, validateWhatsApp } from "@/lib/validation";
 
@@ -78,6 +78,11 @@ export default function AuthScreen() {
     setBusy(true);
 
     if (step === "email") {
+      if (deviceBlocked() || (await deviceBlockedOnServer())) {
+        setBusy(false);
+        setError(DEVICE_BLOCKED_MESSAGE);
+        return;
+      }
       const blockReason = await findBlockReason(email);
       if (blockReason !== null) {
         if (await emailBlocksDevice(email)) markDeviceBlocked();

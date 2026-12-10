@@ -147,3 +147,20 @@ test("the server's internal switch cannot be called from outside", async () => {
   const { error } = await db.rpc("set_trusted", { enabled: true });
   assert.ok(error);
 });
+
+test("a customer can record a device but cannot read device records or block a device", async () => {
+  const device = `sec-${Date.now()}`;
+  const recorded = await db.rpc("record_device", { device });
+  assert.ifError(recorded.error);
+  assert.equal(recorded.data, false, "a device that is not blocked keeps the account open");
+
+  const { data: rows } = await db.from("customer_devices").select("device_id");
+  assert.deepEqual(rows ?? [], [], "device records are for the admin only");
+
+  const insert = await db.from("blocked_devices").insert({ device_id: device, customer_id: userId });
+  assert.ok(insert.error, "a customer cannot block a device");
+
+  const blocked = await db.rpc("device_blocked", { device });
+  assert.ifError(blocked.error);
+  assert.equal(blocked.data, false);
+});
