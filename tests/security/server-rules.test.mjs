@@ -176,16 +176,25 @@ test("while an order is open the chat cannot leave the payment screen", async (t
   if (!storeOpen) return t.skip("store is closed right now");
   const plan = config.plans.find((item) => item.active !== false);
   const method = config.methods.find((item) => item.active !== false);
-  await db.from("customers").update({ cancel_cooldown_until: null, payment_blocked_until: null }).eq("id", userId);
+  const fresh = createClient(url, key, { auth: { persistSession: false } });
+  const email = `test.sec${(Date.now() + 7) % 1000000}@gmail.com`;
+  const { data: signedUp, error } = await fresh.auth.signUp({ email, password: "123456" });
+  assert.ifError(error);
+  const freshId = signedUp.user.id;
+  assert.ifError((await fresh.from("customers").insert({ id: freshId, email, whatsapp: `03${String(Date.now() + 7).slice(-9)}`, created_at: now(), last_seen_at: now(), blocked: false, cancel_count: 0 })).error);
+
   const orderId = id("PS");
-  const created = await db.from("orders").insert({ id: orderId, customer_id: userId, plan_id: plan.id, plan_name: plan.name, amount: plan.price, method_name: method.name, status: "awaiting_payment", created_at: now(), expires_at: now() + 900000 });
-  if (created.error) return t.skip(`no open order could be made: ${created.error.message}`);
-  assert.ifError((await db.from("conversations").update({ stage: "awaiting_payment", active_order_id: orderId }).eq("customer_id", userId)).error);
+  const created = await fresh.from("orders").insert({ id: orderId, customer_id: freshId, plan_id: plan.id, plan_name: plan.name, amount: plan.price, method_name: method.name, status: "awaiting_payment", created_at: now(), expires_at: now() + 900000 });
+  assert.ifError(created.error);
+  assert.ifError((await fresh.from("conversations").update({ stage: "awaiting_payment", active_order_id: orderId }).eq("customer_id", freshId)).error);
 
   for (const stage of ["menu", "choose_method", "support"]) {
-    const moved = await db.from("conversations").update({ stage }).eq("customer_id", userId);
+    const moved = await fresh.from("conversations").update({ stage }).eq("customer_id", freshId);
     assert.match(moved.error?.message ?? "", /open order/, `moving to ${stage} is refused`);
   }
-  const { data } = await db.from("conversations").select("stage").eq("customer_id", userId).single();
+  const { data } = await fresh.from("conversations").select("stage").eq("customer_id", freshId).single();
   assert.equal(data.stage, "awaiting_payment");
+
+  assert.ifError((await fresh.from("orders").update({ status: "cancelled" }).eq("id", orderId)).error);
+  assert.ifError((await fresh.from("conversations").update({ stage: "menu" }).eq("customer_id", freshId)).error, "after cancel the menu opens");
 });
