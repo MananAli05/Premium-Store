@@ -164,3 +164,28 @@ test("a customer can record a device but cannot read device records or block a d
   assert.ifError(blocked.error);
   assert.equal(blocked.data, false);
 });
+
+test("a chat time from a phone clock set ahead is brought back to the server's time", async () => {
+  const ahead = now() + 60 * 60_000;
+  assert.ifError((await db.from("conversations").update({ last_message_at: ahead }).eq("customer_id", userId)).error);
+  const { data } = await db.from("conversations").select("last_message_at").eq("customer_id", userId).single();
+  assert.ok(data.last_message_at < ahead - 30 * 60_000, "the time is not in the future");
+});
+
+test("while an order is open the chat cannot leave the payment screen", async (t) => {
+  if (!storeOpen) return t.skip("store is closed right now");
+  const plan = config.plans.find((item) => item.active !== false);
+  const method = config.methods.find((item) => item.active !== false);
+  await db.from("customers").update({ cancel_cooldown_until: null, payment_blocked_until: null }).eq("id", userId);
+  const orderId = id("PS");
+  const created = await db.from("orders").insert({ id: orderId, customer_id: userId, plan_id: plan.id, plan_name: plan.name, amount: plan.price, method_name: method.name, status: "awaiting_payment", created_at: now(), expires_at: now() + 900000 });
+  if (created.error) return t.skip(`no open order could be made: ${created.error.message}`);
+  assert.ifError((await db.from("conversations").update({ stage: "awaiting_payment", active_order_id: orderId }).eq("customer_id", userId)).error);
+
+  for (const stage of ["menu", "choose_method", "support"]) {
+    const moved = await db.from("conversations").update({ stage }).eq("customer_id", userId);
+    assert.match(moved.error?.message ?? "", /open order/, `moving to ${stage} is refused`);
+  }
+  const { data } = await db.from("conversations").select("stage").eq("customer_id", userId).single();
+  assert.equal(data.stage, "awaiting_payment");
+});

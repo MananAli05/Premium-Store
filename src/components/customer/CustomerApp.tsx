@@ -28,13 +28,19 @@ export default function CustomerApp() {
   useEffect(() => {
     if (!user) return;
     hadProfile.current = false;
+    const checkDevice = () =>
+      recordDevice()
+        .then(async (blocked) => {
+          if (blocked) await signOut().then(stopSync);
+        })
+        .catch(() => {});
+    const onReturn = () => document.visibilityState === "visible" && void checkDevice();
+
     startSync("customer")
       .then(() => ensureCustomerProfile(user))
-      .then(recordDevice)
-      .then(async (blocked) => {
-        if (blocked) await signOut().then(stopSync);
-      })
-      .catch(() => {});
+      .then(checkDevice);
+    document.addEventListener("visibilitychange", onReturn);
+    return () => document.removeEventListener("visibilitychange", onReturn);
   }, [user]);
 
   // The session ended: the next sign-in starts a fresh load.

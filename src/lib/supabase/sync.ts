@@ -287,6 +287,7 @@ async function sendOutbox() {
       refused = true;
       problemListeners.forEach((listener) => listener(message));
       recordUploadProblem(`Change refused: ${message}`);
+      if (message.includes(OPEN_ORDER_FIRST)) showOpenOrder(batch);
     } else {
       for (const op of batch) if (op.kind === "update") refreshLocalWrite(op.table, String(op.row[op.key]));
     }
@@ -297,6 +298,14 @@ async function sendOutbox() {
     refreshWanted = false;
     void catchUp(false, refused);
   }
+}
+
+const OPEN_ORDER_FIRST = "Finish or cancel the open order first";
+
+// The server keeps the chat on the payment screen while an order is open, so the real order is read at once.
+function showOpenOrder(batch: Op[]) {
+  const conversation = batch.find((op) => op.kind === "update" && op.table === "conversations");
+  if (conversation?.kind === "update") void loadOrderTruth(String(conversation.row.customer_id));
 }
 
 function opsFrom(changes: TableChanges[]): Op[] {

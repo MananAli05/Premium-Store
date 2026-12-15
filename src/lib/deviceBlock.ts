@@ -43,8 +43,10 @@ export async function deviceBlockedOnServer() {
   return data === true;
 }
 
+const appVersion = (process.env.NEXT_PUBLIC_BUILD_ID ?? "").slice(0, 7);
+
 export async function recordDevice() {
-  const { data } = await getSupabase("customer").rpc("record_device", { device: deviceId() });
+  const { data } = await getSupabase("customer").rpc("record_device", { device: deviceId(), version: appVersion });
   if (data === true) markDeviceBlocked();
   return data === true;
 }
