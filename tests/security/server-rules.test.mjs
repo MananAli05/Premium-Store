@@ -206,3 +206,10 @@ test("a phone clock set ahead cannot push the customer's last seen into the futu
   assert.ok(data.last_seen_at < ahead - 60 * 60_000, "last seen is not in the future");
   assert.ok(data.created_at <= now() + 60_000, "created time is not in the future");
 });
+
+test("a phone clock set behind still saves last seen at the server's time", async () => {
+  const behind = now() - 13 * 60 * 60_000;
+  assert.ifError((await db.from("customers").update({ last_seen_at: behind }).eq("id", userId)).error);
+  const { data } = await db.from("customers").select("last_seen_at").eq("id", userId).single();
+  assert.ok(Math.abs(data.last_seen_at - now()) < 5 * 60_000, "last seen is the server's time");
+});
