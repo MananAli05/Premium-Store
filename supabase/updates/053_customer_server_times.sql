@@ -19,7 +19,9 @@ create trigger customer_server_times
 before insert or update on public.customers
 for each row execute function public.customer_server_times();
 
+select public.set_trusted(true);
 update public.customers
 set last_seen_at = least(last_seen_at, public.now_ms()),
     created_at = least(created_at, public.now_ms())
 where last_seen_at > public.now_ms() or created_at > public.now_ms();
+select public.set_trusted(false);
