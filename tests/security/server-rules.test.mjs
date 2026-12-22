@@ -198,3 +198,11 @@ test("while an order is open the chat cannot leave the payment screen", async (t
   assert.ifError((await fresh.from("orders").update({ status: "cancelled" }).eq("id", orderId)).error);
   assert.ifError((await fresh.from("conversations").update({ stage: "menu" }).eq("customer_id", freshId)).error, "after cancel the menu opens");
 });
+
+test("a phone clock set ahead cannot push the customer's last seen into the future", async () => {
+  const ahead = now() + 13 * 60 * 60_000;
+  assert.ifError((await db.from("customers").update({ last_seen_at: ahead }).eq("id", userId)).error);
+  const { data } = await db.from("customers").select("last_seen_at, created_at").eq("id", userId).single();
+  assert.ok(data.last_seen_at < ahead - 60 * 60_000, "last seen is not in the future");
+  assert.ok(data.created_at <= now() + 60_000, "created time is not in the future");
+});
