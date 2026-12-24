@@ -213,3 +213,27 @@ test("a phone clock set behind still saves last seen at the server's time", asyn
   const { data } = await db.from("customers").select("last_seen_at").eq("id", userId).single();
   assert.ok(Math.abs(data.last_seen_at - now()) < 5 * 60_000, "last seen is the server's time");
 });
+
+test("a payment proof is saved together with the chat going back to the menu", async (t) => {
+  if (!storeOpen) return t.skip("store is closed right now");
+  const plan = config.plans.find((item) => item.active !== false);
+  const method = config.methods.find((item) => item.active !== false);
+  const fresh = createClient(url, key, { auth: { persistSession: false } });
+  const email = `test.sec${(Date.now() + 13) % 1000000}@gmail.com`;
+  const { data: signedUp, error } = await fresh.auth.signUp({ email, password: "123456" });
+  assert.ifError(error);
+  const freshId = signedUp.user.id;
+  assert.ifError((await fresh.from("customers").insert({ id: freshId, email, whatsapp: `03${String(Date.now() + 13).slice(-9)}`, created_at: now(), last_seen_at: now(), blocked: false, cancel_count: 0 })).error);
+  const orderId = id("PS");
+  assert.ifError((await fresh.from("orders").insert({ id: orderId, customer_id: freshId, plan_id: plan.id, plan_name: plan.name, amount: plan.price, method_name: method.name, status: "awaiting_payment", created_at: now(), expires_at: now() + 900000 })).error);
+  assert.ifError((await fresh.from("conversations").update({ stage: "awaiting_payment", active_order_id: orderId }).eq("customer_id", freshId)).error);
+
+  const ops = [
+    { kind: "update", table: "orders", key: "id", row: { id: orderId, status: "pending_review", screenshot: `${freshId}/proof.jpg`, sender_name: "Test Sender", submitted_at: now() } },
+    { kind: "update", table: "conversations", key: "customer_id", row: { customer_id: freshId, stage: "menu", unread_by_admin: 1 } },
+  ];
+  const saved = await fresh.rpc("save_changes", { ops });
+  assert.ifError(saved.error);
+  const { data: order } = await fresh.from("orders").select("status").eq("id", orderId).single();
+  assert.equal(order.status, "pending_review");
+});
