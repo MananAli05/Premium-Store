@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { useNow } from "@/hooks/useNow";
 import { formatCountdown } from "@/lib/format";
-import { submitPaymentProof } from "@/lib/store/customer";
+import { chromeLink, isOtherAndroidBrowser } from "@/lib/browser";
+import { submitPaymentProof, UPLOAD_FAILED } from "@/lib/store/customer";
 import { getActiveOrder } from "@/lib/store/helpers";
 import { useAppState } from "@/lib/store/state";
 import { cleanLetters } from "@/lib/validation";
@@ -65,7 +66,19 @@ export default function UploadProofSheet({ customerId, pageReloaded, onClose }: 
         />
       </label>
 
-      {error && <div className="mt-3 text-[13px] text-red-700 bg-red-500/10 rounded-lg px-3 py-2">{error}</div>}
+      {error && (
+        <div className="mt-3 text-[13px] text-red-700 bg-red-500/10 rounded-lg px-3 py-2">
+          {error}
+          {error === UPLOAD_FAILED && isOtherAndroidBrowser() && (
+            <>
+              <span className="block mt-1">This browser may be blocking the upload. Open this page in Chrome, sign in and upload there.</span>
+              <a href={chromeLink()} className="mt-1 inline-block font-semibold underline">
+                Open in Chrome
+              </a>
+            </>
+          )}
+        </div>
+      )}
 
       <button onClick={submit} disabled={busy} className="mt-5 w-full h-12 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] font-semibold text-[15px] disabled:opacity-60">
         {busy ? "Uploading…" : "Submit for verification"}

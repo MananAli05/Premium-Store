@@ -617,6 +617,8 @@ function proofClosedReply(order: Order | undefined) {
   return ORDER_TIME_ENDED;
 }
 
+export const UPLOAD_FAILED = "Could not upload the screenshot. Please check your internet and try again.";
+
 export async function submitPaymentProof(customerId: string, screenshot: string, senderName: string): Promise<string | null> {
   const orderId = getActiveOrder(getState(), customerId)?.id;
   if (!orderId) return NO_OPEN_ORDER;
@@ -637,7 +639,7 @@ export async function submitPaymentProof(customerId: string, screenshot: string,
     screenshotPath = await uploadScreenshot(customerId, screenshot);
   } catch (problem) {
     recordUploadProblem(`Upload failed: ${problem instanceof Error ? problem.message : problem} (${Math.round(screenshot.length / 1024)} KB)`);
-    return "Could not upload the screenshot. Please check your internet and try again.";
+    return UPLOAD_FAILED;
   }
 
   const refusal = await saveNow((state) => {

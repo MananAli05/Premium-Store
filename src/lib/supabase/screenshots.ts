@@ -64,13 +64,37 @@ function extensionFor(type: string) {
   return "jpg";
 }
 
+// Built without fetch(), which some browsers refuse for data: addresses.
+function blobFromDataUrl(dataUrl: string) {
+  const [header, data] = dataUrl.split(",");
+  const type = header.match(/^data:([^;]+)/)?.[1] ?? "image/jpeg";
+  const bytes = Uint8Array.from(atob(data), (letter) => letter.charCodeAt(0));
+  return new Blob([bytes], { type });
+}
+
+const reasonOf = (problem: unknown) => (problem instanceof Error ? problem.message : String(problem));
+
 export async function uploadScreenshot(customerId: string, dataUrl: string) {
-  const blob = await (await fetch(dataUrl)).blob();
-  const cloudPath = await withRetries(() => sendThroughSite(customerId, blob)).catch(() => null);
+  let blob: Blob;
+  try {
+    blob = blobFromDataUrl(dataUrl);
+  } catch (problem) {
+    throw new Error(`prepare: ${reasonOf(problem)}`);
+  }
+
+  let siteProblem = "not found";
+  const cloudPath = await withRetries(() => sendThroughSite(customerId, blob)).catch((problem) => {
+    siteProblem = reasonOf(problem);
+    return null;
+  });
   if (cloudPath) return cloudPath;
 
   const path = `${customerId}/${createId()}.${extensionFor(blob.type)}`;
-  await withRetries(() => sendToSupabase(path, blob));
+  try {
+    await withRetries(() => sendToSupabase(path, blob));
+  } catch (problem) {
+    throw new Error(`site: ${siteProblem} | storage: ${reasonOf(problem)}`);
+  }
   return path;
 }
 

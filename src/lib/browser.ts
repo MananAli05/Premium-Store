@@ -31,6 +31,12 @@ export function isUcBrowser() {
   return /UCBrowser|UCWEB|UBrowser/i.test(navigator.userAgent);
 }
 
+// Another Android browser (Samsung Internet, UC, Opera, in-app views) that can hand the page over to Chrome.
+export function isOtherAndroidBrowser() {
+  const agent = navigator.userAgent;
+  return isAndroid() && (!/Chrome\//.test(agent) || /SamsungBrowser|UCBrowser|OPR\/|EdgA|MiuiBrowser|YaBrowser|; wv\)/.test(agent));
+}
+
 export function isAndroid() {
   return /android/i.test(navigator.userAgent);
 }
